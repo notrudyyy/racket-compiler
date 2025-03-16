@@ -44,7 +44,7 @@ public:
 
 class Expr : public AST {
 public:
-  enum ExprKind { ExprPrim, ExprInt };
+  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprLet };
 
 private:
   const ExprKind Kind;
@@ -54,6 +54,37 @@ public:
 
   ExprKind getKind() const { return Kind; }
   virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+};
+
+class Var : public Expr {
+  StringRef Name;
+  Expr *Value = NULL;
+
+public:
+  Var(StringRef Name) : Expr(ExprVar), Name(Name) {};
+  Var(StringRef Name, Expr *Value) : Expr(ExprVar), Name(Name), Value(Value) {};
+  
+  StringRef getName() const { return Name; };
+  Expr *getValue() const { return Value; };
+  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+
+  static bool classof(const Expr *E) { return true; }
+};
+
+class Let :  public Expr {
+  Var* V = NULL;
+  Expr *EBody = NULL;
+
+public:
+  Let(Var* var, Expr *EBody)
+      : Expr(ExprLet), V(var), EBody(EBody) {};
+
+  Var *getVar() const { return V; };
+  Expr *getEBody() const { return EBody; };
+
+  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+
+  static bool classof(const Expr *E) { return E->getKind() == ExprLet; }
 };
 
 class Prim : public Expr {

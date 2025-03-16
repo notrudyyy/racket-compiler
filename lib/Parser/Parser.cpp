@@ -27,8 +27,32 @@ Expr *Parser::parseExpr() {
     return Ret;
   }
 
+  if (Tok.is(TokenKind::var)) {
+    Var *Ret = new Var(Tok.getText());
+    advance();
+    return Ret;
+  }
+
   if (!consume(TokenKind::l_paren))
     return ErrorHandler();
+
+  if (Tok.is(TokenKind::kw_let)) {
+    advance();
+    if (!consume(TokenKind::l_paren) || !consume(TokenKind::l_sqparen))
+      return ErrorHandler();
+    if (!expect(TokenKind::var))
+      return ErrorHandler();
+    StringRef VarName = Tok.getText();
+    Expr *EVar = parseExpr();
+    Var *LetVar = new Var(VarName, EVar);
+    if (!consume(TokenKind::r_paren) || !consume(TokenKind::r_sqparen))
+      return ErrorHandler();
+    Expr *EBody = parseExpr();
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    Expr *Ret = new Let(LetVar, EBody);
+    return Ret;
+  }
 
   if (Tok.is(TokenKind::read)) {
     advance();
