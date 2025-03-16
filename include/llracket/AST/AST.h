@@ -12,6 +12,8 @@ typedef llvm::StringMap<std::any> ProgramInfo;
 class Expr;
 class Prim;
 class Int;
+class Var;
+class Let;
 
 class ASTVisitor {
 public:
@@ -20,6 +22,8 @@ public:
   virtual void visit(Expr &) {};
   virtual void visit(Prim &) {};
   virtual void visit(Int &) = 0;
+  virtual void visit(Var &) = 0;
+  virtual void visit(Let &) = 0;
 };
 
 class AST {
@@ -81,7 +85,6 @@ public:
 
   Var *getVar() const { return V; };
   Expr *getEBody() const { return EBody; };
-
   virtual void accept(ASTVisitor &V) override { V.visit(*this); }
 
   static bool classof(const Expr *E) { return E->getKind() == ExprLet; }
@@ -101,7 +104,6 @@ public:
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
-
   virtual void accept(ASTVisitor &V) override { V.visit(*this); }
 
   static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
