@@ -26,3 +26,6 @@ include_directories(BEFORE ${CMAKE_CURRENT_BINARY_DIR}/include
 add_subdirectory(lib)
 add_subdirectory(tools)
 add_subdirectory(tests)
+
+target_link_libraries(llracketParser PRIVATE LLVMCore LLVMSupport llracketBasic llracketLexer)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti")
