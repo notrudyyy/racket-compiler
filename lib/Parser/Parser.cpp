@@ -38,19 +38,20 @@ Expr *Parser::parseExpr() {
 
   if (Tok.is(TokenKind::kw_let)) {
     advance();
+    
     if (!consume(TokenKind::l_paren) || !consume(TokenKind::l_sqparen))
       return ErrorHandler();
     if (!expect(TokenKind::var))
       return ErrorHandler();
+    
     StringRef VarName = Tok.getText();
     Expr *EVar = parseExpr();
-    Var *LetVar = new Var(VarName, EVar);
     if (!consume(TokenKind::r_paren) || !consume(TokenKind::r_sqparen))
       return ErrorHandler();
     Expr *EBody = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    Expr *Ret = new Let(LetVar, EBody);
+    Expr *Ret = new Let(VarName, EVar, EBody);
     return Ret;
   }
 

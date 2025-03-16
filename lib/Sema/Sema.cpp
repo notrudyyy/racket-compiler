@@ -1,9 +1,11 @@
 #include "llracket/Sema/Sema.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/raw_ostream.h"
+#include <vector>
 
 namespace {
 class ProgramCheck : public ASTVisitor {
+  std::vector<StringRef> Context;
   bool HasError;
 
 public:
@@ -27,6 +29,10 @@ public:
       Node.accept(*this);
       return;
     }
+    if (llvm::isa<Var>(Node)) {
+      Node.accept(*this);
+      return;
+    }
     HasError = true;
   }
 
@@ -36,18 +42,51 @@ public:
       return;
     }
     if (PrimNode.getOp() == tok::minus) {
-      if (PrimNode.getE1() and !PrimNode.getE2())
+      if (PrimNode.getE1() and !PrimNode.getE2()) {
         PrimNode.getE1()->accept(*this);
-      return;
+        return;
+      }
     }
     if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus) {
       PrimNode.getE1()->accept(*this);
       PrimNode.getE2()->accept(*this);
       return;
     }
+    HasError = true;
   }
 
   virtual void visit(Int &Node) override { return; }
+
+  virtual void visit(Var &Node) override {
+    auto &VarNode = llvm::cast<Var>(Node);
+    
+    if (VarNode.getValue()) {
+      VarNode.getValue()->accept(*this);
+      return;
+    }
+
+    for (auto it = Context.rbegin(); it != Context.rend(); it++) {
+      StringRef& temp = *it;
+      if (temp == VarNode.getName())
+        return;
+    }
+
+    HasError = true;
+    return;
+  }
+
+  virtual void visit(Let &Node) override {
+    auto &LetNode = llvm::cast<Let>(Node);
+    
+    const auto &Var = LetNode.getVar();
+    Var->getValue()->accept(*this);
+    
+    Context.push_back(Var->getName());
+    LetNode.getEBody()->accept(*this);
+    Context.pop_back();
+    
+    return;
+  }
 };
 } // namespace
 

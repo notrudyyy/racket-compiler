@@ -76,12 +76,12 @@ public:
 };
 
 class Let :  public Expr {
-  Var* V = NULL;
+  Var *V = NULL;
   Expr *EBody = NULL;
 
 public:
-  Let(Var* var, Expr *EBody)
-      : Expr(ExprLet), V(var), EBody(EBody) {};
+  Let(StringRef VarName, Expr *EVar, Expr *EBody)
+      : Expr(ExprLet), V(new Var(VarName, EVar)), EBody(EBody) {};
 
   Var *getVar() const { return V; };
   Expr *getEBody() const { return EBody; };
