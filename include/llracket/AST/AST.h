@@ -24,6 +24,8 @@ public:
   virtual void visit(Int &) = 0;
   virtual void visit(Var &) = 0;
   virtual void visit(Let &) = 0;
+  virtual void visit(Bool &) = 0;
+  virtual void visit(If &) = 0;
 };
 
 class AST {
@@ -48,7 +50,7 @@ public:
 
 class Expr : public AST {
 public:
-  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprLet };
+  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprLet, ExprBool, ExprIf};
 
 private:
   const ExprKind Kind;
@@ -118,6 +120,34 @@ public:
   virtual void accept(ASTVisitor &V) override { V.visit(*this); }
 
   static bool classof(const Expr *E) { return true; }
+};
+
+class Bool : public Expr {
+  bool Value;
+
+public:
+  Bool(StringRef Value) : Expr(ExprInt), Value(Value == "#t") {};
+  bool getValue() const { return Value; };
+  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+
+  static bool classof(const Expr *E) { return true; }
+};
+
+class If : public Expr {
+  Expr *E1 = NULL;
+  Expr *E2 = NULL;
+  Expr *E3 = NULL;
+
+public:
+  If(Expr *E1, Expr *E2, Expr *E3)
+      : Expr(), E1(E1), E2(E2), E3(E3) {};
+
+  Expr *getE1() const { return E1; };
+  Expr *getE2() const { return E2; };
+  Expr *getE3() const { return E3; };
+  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+
+  static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
 };
 
 #endif

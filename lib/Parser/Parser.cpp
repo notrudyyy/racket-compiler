@@ -27,6 +27,12 @@ Expr *Parser::parseExpr() {
     return Ret;
   }
 
+  if (Tok.is(TokenKind::boolean_literal)) {
+    Bool *Ret = new Bool(Tok.getText());
+    advance();
+    return Ret;
+  }
+
   if (Tok.is(TokenKind::var)) {
     Var *Ret = new Var(Tok.getText());
     advance();
@@ -53,8 +59,37 @@ Expr *Parser::parseExpr() {
     Expr *EBody = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    Expr *Ret = new Let(VarName, EVar, EBody);
-    return Ret;
+    return new Let(VarName, EVar, EBody);
+  }
+
+  if (Tok.is(TokenKind::kw_cond_if)) {
+    advance();
+
+    Expr *E1 = parseExpr();
+    Expr *E2 = parseExpr();
+    Expr *E3 = parseExpr();
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+
+    return new If(E1, E2, E3);
+  }
+
+  if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte, TokenKind::log_and, TokenKind::log_or)) {
+    advance();
+    Expr *E1 = parseExpr();
+    Expr *E2 = parseExpr();
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    return new Prim(Tok.getKind(), E1, E2);
+  }
+
+  if (Tok.is(TokenKind::log_not)) {
+    advance();
+    Expr *E1 = parseExpr();
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    return new Prim(TokenKind::read, E1);
   }
 
   if (Tok.is(TokenKind::read)) {
@@ -64,14 +99,6 @@ Expr *Parser::parseExpr() {
     return new Prim(TokenKind::read);
   }
 
-  if (Tok.is(TokenKind::plus)) {
-    advance();
-    Expr *E1 = parseExpr();
-    Expr *E2 = parseExpr();
-    if (!consume(TokenKind::r_paren))
-      return ErrorHandler();
-    return new Prim(TokenKind::plus, E1, E2);
-  }
   if (Tok.is(TokenKind::minus)) {
     advance();
 
@@ -87,5 +114,6 @@ Expr *Parser::parseExpr() {
       return ErrorHandler();
     return new Prim(TokenKind::minus, E1, E2);
   }
+
   return ErrorHandler();
 }
