@@ -4,6 +4,7 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
+#include <vector>
 
 using namespace llvm;
 
@@ -16,7 +17,8 @@ class ToIRVisitor : public ASTVisitor {
   PointerType *PtrTy;
   Constant *Int32Zero;
   Value *V;
-  StringMap<Value *> nameMap;
+  // StringMap<Value *> nameMap;
+  std::vector<std::pair<StringRef, Value*>> nameMap;
 
 public:
   ToIRVisitor(Module *M) : M(M), Builder(M->getContext()) {
@@ -49,6 +51,14 @@ public:
       return;
     }
     if (llvm::isa<Int>(Node)) {
+      Node.accept(*this);
+      return;
+    }
+    if (llvm::isa<Var>(Node)) {
+      Node.accept(*this);
+      return;
+    }
+    if (llvm::isa<Let>(Node)) {
       Node.accept(*this);
       return;
     }
@@ -93,6 +103,27 @@ public:
     Node.getValue().getAsInteger(10, Intval);
     V = ConstantInt::get(Int32Ty, Intval, true);
   };
+
+  virtual void visit(Var &Node) override {
+    for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
+      std::pair<StringRef, Value*>& pair = *it;
+      if (pair.first == Node.getName()) {
+        V = pair.second;
+        return;
+      }
+    }
+  };
+
+  virtual void visit(Let &Node) override {
+    Var *var = Node.getVar();
+    var->getValue()->accept(*this);
+    
+    nameMap.emplace_back(var->getName(), V);
+    Node.getEBody()->accept(*this);
+    nameMap.pop_back();
+    
+    return;
+  }
 };
 }; // namespace
 

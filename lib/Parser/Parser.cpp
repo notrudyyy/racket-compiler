@@ -45,8 +45,10 @@ Expr *Parser::parseExpr() {
       return ErrorHandler();
     
     StringRef VarName = Tok.getText();
+    advance();
+
     Expr *EVar = parseExpr();
-    if (!consume(TokenKind::r_paren) || !consume(TokenKind::r_sqparen))
+    if (!consume(TokenKind::r_sqparen) || !consume(TokenKind::r_paren))
       return ErrorHandler();
     Expr *EBody = parseExpr();
     if (!consume(TokenKind::r_paren))
@@ -76,6 +78,7 @@ Expr *Parser::parseExpr() {
     Expr *E1 = parseExpr();
 
     if (Tok.is(TokenKind::r_paren)) {
+      advance();
       return new Prim(TokenKind::minus, E1);
     }
 
