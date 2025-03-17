@@ -12,6 +12,7 @@ TOK(unknown)
 TOK(eof)
 TOK(integer_literal)
 TOK(var)
+TOK(boolean_literal)
 
 PUNCTUATOR(l_paren, "(")
 PUNCTUATOR(r_paren, ")")
@@ -20,9 +21,18 @@ PUNCTUATOR(r_sqparen, "]")
 PUNCTUATOR(plus, "+")
 PUNCTUATOR(minus, "-")
 PUNCTUATOR(read, "read")
+PUNCTUATOR(cmp_equal, "eq?")
+PUNCTUATOR(cmp_lt, "<")
+PUNCTUATOR(cmp_lte, "<=")
+PUNCTUATOR(cmp_gt, ">")
+PUNCTUATOR(cmp_gte, ">=")
+PUNCTUATOR(log_and, "and")
+PUNCTUATOR(log_or, "or")
+PUNCTUATOR(log_not, "not")
 
 // Keywords with feature flags
 KEYWORD(let, KEYALL)
+KEYWORD(cond_if, KEYALL)
 
 #undef KEYWORD
 #undef PUNCTUATOR

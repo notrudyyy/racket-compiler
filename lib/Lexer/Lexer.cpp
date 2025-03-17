@@ -51,7 +51,63 @@ void Lexer::next(Token &token) {
       formToken(token, End, TokenKind::kw_let);
       return;
     }
+    if (Text == "eq") {
+      if (*End == '?') {
+        formToken(token, ++End, TokenKind::cmp_equal);
+        return;
+      }
+      Diags.report(getLoc(), diag::err_unknown_token, *BufferPtr);
+      formToken(token, End, TokenKind::unknown);
+      return;
+    }
+    if (Text == "and") {
+      formToken(token, End, TokenKind::log_and);
+      return;
+    }
+    if (Text == "or") {
+      formToken(token, End, TokenKind::log_or);
+      return;
+    }
+    if (Text == "not") {
+      formToken(token, End, TokenKind::log_not);
+      return;
+    }
+    if (Text == "if") {
+      formToken(token, End, TokenKind::kw_cond_if);
+      return;
+    }
     formToken(token, End, TokenKind::var);
+    return;
+  }
+
+  if (*BufferPtr == '#') {
+    const char *End = BufferPtr + 1;
+    if (*End == 'f' || *End == 't') {
+      formToken(token, ++End, TokenKind::boolean_literal);
+      return;
+    }
+    Diags.report(getLoc(), diag::err_unknown_token, *BufferPtr);
+    formToken(token, End, TokenKind::unknown);
+    return;
+  }
+
+  if (*BufferPtr == '<') {
+    const char*End = BufferPtr + 1;
+    if (*End == '=') {
+      formToken(token, ++End, TokenKind::cmp_lte);
+      return;
+    }
+    formToken(token, End, TokenKind::cmp_lt);
+    return;
+  }
+
+  if (*BufferPtr == '>') {
+    const char*End = BufferPtr + 1;
+    if (*End == '=') {
+      formToken(token, ++End, TokenKind::cmp_gte);
+      return;
+    }
+    formToken(token, End, TokenKind::cmp_gt);
     return;
   }
 
