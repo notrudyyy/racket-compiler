@@ -9,11 +9,12 @@
 using namespace llvm;
 
 namespace {
-class ToIRVisitor : public ASTVisitor {
+class ToIRVisitor : public ASTVisitor<void> {
   Module *M;
   IRBuilder<> Builder;
   Type *VoidTy;
   Type *Int32Ty;
+  Type *Int1Ty;
   PointerType *PtrTy;
   Constant *Int32Zero;
   Value *V;
@@ -21,9 +22,12 @@ class ToIRVisitor : public ASTVisitor {
   std::vector<std::pair<StringRef, Value*>> nameMap;
 
 public:
+  using enum SemaInfo::NodeType;
+
   ToIRVisitor(Module *M) : M(M), Builder(M->getContext()) {
     VoidTy = Type::getVoidTy(M->getContext());
     Int32Ty = Type::getInt32Ty(M->getContext());
+    Int1Ty = Type::getInt1Ty(M->getContext());
     PtrTy = PointerType::getUnqual(M->getContext());
     Int32Zero = ConstantInt::get(Int32Ty, 0, true);
   }
@@ -62,6 +66,14 @@ public:
       Node.accept(*this);
       return;
     }
+    if (llvm::isa<Bool>(Node)) {
+      Node.accept(*this);
+      return;
+    }
+    if (llvm::isa<If>(Node)) {
+      Node.accept(*this);
+      return;
+    }
   };
 
   virtual void visit(Prim &Node) override {
@@ -77,22 +89,40 @@ public:
       V = Builder.CreateCall(ReadFn, {ReadInput});
       return;
     }
-    if (Node.getOp() == tok::minus) {
+    if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not) {
       if (Node.getE1() and !Node.getE2()) {
         Node.getE1()->accept(*this);
-        V = Builder.CreateNSWNeg(V);
+        if (Node.getOp() == tok::minus) {
+          V = Builder.CreateNSWNeg(V);
+        } else {
+          V = Builder.CreateNot(V);
+        }
         return;
       }
     }
-    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus) {
+    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::log_and || Node.getOp() == tok::log_or) {
       Node.getE1()->accept(*this);
       Value *E1 = V;
       Node.getE2()->accept(*this);
       Value *E2 = V;
       if (Node.getOp() == tok::plus) {
         V = Builder.CreateNSWAdd(E1, E2);
-      } else {
+      } else if (Node.getOp() == tok::minus) {
         V = Builder.CreateNSWSub(E1, E2);
+      } else if (Node.getOp() == tok::cmp_equal) {
+        V = Builder.CreateICmpEQ(E1, E2);
+      } else if (Node.getOp() == tok::cmp_lt) {
+        V = Builder.CreateICmpSLT(E1, E2);
+      } else if (Node.getOp() == tok::cmp_lte) {
+        V = Builder.CreateICmpSLE(E1, E2);
+      } else if (Node.getOp() == tok::cmp_gt) {
+        V = Builder.CreateICmpSGT(E1, E2);
+      } else if (Node.getOp() == tok::cmp_gte) {
+        V = Builder.CreateICmpSGE(E1, E2);
+      } else if (Node.getOp() == tok::log_and) {
+        V = Builder.CreateAnd(E1, E2);
+      } else if (Node.getOp() == tok::log_or) {
+        V = Builder.CreateOr(E1, E2);
       }
       return;
     }
@@ -102,6 +132,10 @@ public:
     int Intval;
     Node.getValue().getAsInteger(10, Intval);
     V = ConstantInt::get(Int32Ty, Intval, true);
+  };
+
+  virtual void visit(Bool &Node) override {
+    V = ConstantInt::get(Int1Ty, Node.getValue() ? 1 : 0, true);
   };
 
   virtual void visit(Var &Node) override {
@@ -121,6 +155,26 @@ public:
     nameMap.emplace_back(var->getName(), V);
     Node.getEBody()->accept(*this);
     nameMap.pop_back();
+    
+    return;
+  }
+
+  virtual void visit(If &Node) override {
+    BasicBlock *bbcurr = Builder.GetInsertBlock();
+    BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true", bbcurr->getParent());
+    BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false", bbcurr->getParent());
+    
+    Node.getE1()->accept(*this);
+    Value *E1 = V;
+    Builder.CreateCondBr(E1, bbtrue, bbfalse);
+    
+    Builder.SetInsertPoint(bbtrue);
+    Node.getE2()->accept(*this);
+
+    Builder.SetInsertPoint(bbfalse);
+    Node.getE3()->accept(*this);
+
+    Builder.SetInsertPoint(bbcurr);
     
     return;
   }

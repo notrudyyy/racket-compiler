@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.20.0)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti")
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(llracket)
@@ -28,4 +31,3 @@ add_subdirectory(tools)
 add_subdirectory(tests)
 
 target_link_libraries(llracketParser PRIVATE LLVMCore LLVMSupport llracketBasic llracketLexer)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti")

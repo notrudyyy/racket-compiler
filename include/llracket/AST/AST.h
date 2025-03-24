@@ -14,24 +14,51 @@ class Prim;
 class Int;
 class Var;
 class Let;
+class Bool;
+class If;
 
+class SemaInfo;
+
+template <typename T>
 class ASTVisitor {
 public:
   virtual ~ASTVisitor() {}
-  virtual void visit(Program &) {};
-  virtual void visit(Expr &) {};
-  virtual void visit(Prim &) {};
-  virtual void visit(Int &) = 0;
-  virtual void visit(Var &) = 0;
-  virtual void visit(Let &) = 0;
-  virtual void visit(Bool &) = 0;
-  virtual void visit(If &) = 0;
+  virtual T visit(Program &) = 0;
+  virtual T visit(Expr &) = 0;
+  virtual T visit(Prim &) = 0;
+  virtual T visit(Int &) = 0;
+  virtual T visit(Var &) = 0;
+  virtual T visit(Let &) = 0;
+  virtual T visit(Bool &) = 0;
+  virtual T visit(If &) = 0;
+};
+
+class SemaInfo {
+public:
+  enum NodeType { TypeUndefined, TypeBool, TypeInt };
+  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch };
+
+private:
+  const NodeType Type;
+  const ErrorCode Error;
+
+public:
+  SemaInfo(NodeType Type) : Type(Type), Error(ErrorNone) {}
+  SemaInfo(ErrorCode Error) : Type(TypeUndefined), Error(Error) {}
+
+  bool matchType(NodeType Type) const { return Type == this->Type; }
+
+  NodeType getType() const { return Type; }
+  ErrorCode getError() const { return Error; }
 };
 
 class AST {
 public:
+  SemaInfo::NodeType nodeType;
+  SemaInfo::NodeType getNodeType() const { return nodeType; };
   virtual ~AST() {}
-  virtual void accept(ASTVisitor &V) = 0;
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) = 0;
+  virtual void accept(ASTVisitor<void> &V) = 0;
 };
 
 class Program : public AST {
@@ -45,7 +72,12 @@ public:
   Expr *getExpr() const { return E; };
   ProgramInfo getInfo() const { return Info; };
 
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
 class Expr : public AST {
@@ -59,7 +91,12 @@ public:
   Expr(ExprKind Kind) : Kind(Kind) {}
 
   ExprKind getKind() const { return Kind; }
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
 class Var : public Expr {
@@ -72,7 +109,12 @@ public:
   
   StringRef getName() const { return Name; };
   Expr *getValue() const { return Value; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return true; }
 };
@@ -87,7 +129,12 @@ public:
 
   Var *getVar() const { return V; };
   Expr *getEBody() const { return EBody; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return E->getKind() == ExprLet; }
 };
@@ -106,7 +153,12 @@ public:
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
 };
@@ -117,7 +169,12 @@ class Int : public Expr {
 public:
   Int(StringRef Value) : Expr(ExprInt), Value(Value) {};
   StringRef getValue() const { return Value; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return true; }
 };
@@ -128,7 +185,12 @@ class Bool : public Expr {
 public:
   Bool(StringRef Value) : Expr(ExprInt), Value(Value == "#t") {};
   bool getValue() const { return Value; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return true; }
 };
@@ -140,12 +202,17 @@ class If : public Expr {
 
 public:
   If(Expr *E1, Expr *E2, Expr *E3)
-      : Expr(), E1(E1), E2(E2), E3(E3) {};
+      : Expr(ExprIf), E1(E1), E2(E2), E3(E3) {};
 
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
   Expr *getE3() const { return E3; };
-  virtual void accept(ASTVisitor &V) override { V.visit(*this); }
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
 };
