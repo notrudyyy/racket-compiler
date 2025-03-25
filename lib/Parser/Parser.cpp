@@ -76,12 +76,13 @@ Expr *Parser::parseExpr() {
   }
 
   if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte, TokenKind::log_and, TokenKind::log_or)) {
+    auto kind = Tok.getKind();
     advance();
     Expr *E1 = parseExpr();
     Expr *E2 = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(Tok.getKind(), E1, E2);
+    return new Prim(kind, E1, E2);
   }
 
   if (Tok.is(TokenKind::log_not)) {

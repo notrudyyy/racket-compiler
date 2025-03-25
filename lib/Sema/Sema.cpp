@@ -84,15 +84,6 @@ public:
       }
       return SemaInfo(TypeInt);
     }
-    if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus) {
-      const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
-      const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
-
-      if (!S1.matchType(TypeInt) || !S2.matchType(TypeInt)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-      return SemaInfo(TypeInt);
-    }
     HasStupidError = true;
     return SemaInfo(TypeUndefined);
   }
@@ -104,8 +95,7 @@ public:
     auto &VarNode = llvm::cast<Var>(Node);
     
     if (VarNode.getValue()) {
-      VarNode.getValue()->accept(*this);
-      return SemaInfo(TypeUndefined);
+      return VarNode.getValue()->accept(*this);
     }
 
     for (auto it = Context.rbegin(); it != Context.rend(); it++) {
@@ -121,10 +111,9 @@ public:
   virtual SemaInfo visit(Let &Node) override {
     auto &LetNode = llvm::cast<Let>(Node);
     
-    const auto &Var = LetNode.getVar();
-    const SemaInfo &S = Var->getValue()->accept(*this);
+    const SemaInfo &S = LetNode.getVar()->accept(*this);
     
-    Context.emplace_back(Var->getName(), S.getType());
+    Context.emplace_back(LetNode.getVar()->getName(), S.getType());
     const SemaInfo &Sbody = LetNode.getEBody()->accept(*this);
     Context.pop_back();
     
