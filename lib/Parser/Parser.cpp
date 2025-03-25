@@ -90,7 +90,7 @@ Expr *Parser::parseExpr() {
     Expr *E1 = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(TokenKind::read, E1);
+    return new Prim(TokenKind::log_not, E1);
   }
 
   if (Tok.is(TokenKind::read)) {
