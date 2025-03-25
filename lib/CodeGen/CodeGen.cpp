@@ -20,6 +20,7 @@ class ToIRVisitor : public ASTVisitor<void> {
   Value *V;
   // StringMap<Value *> nameMap;
   std::vector<std::pair<StringRef, Value*>> nameMap;
+  std::uint64_t numif = 0;
 
 public:
   using enum SemaInfo::NodeType;
@@ -160,21 +161,42 @@ public:
   }
 
   virtual void visit(If &Node) override {
-    BasicBlock *bbcurr = Builder.GetInsertBlock();
-    BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true", bbcurr->getParent());
-    BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false", bbcurr->getParent());
-    
     Node.getE1()->accept(*this);
     Value *E1 = V;
+    
+    BasicBlock *bbcurr = Builder.GetInsertBlock();
+    BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true"+std::to_string(numif), bbcurr->getParent());
+    BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false"+std::to_string(numif), bbcurr->getParent());
+    BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "if.after"+std::to_string(numif), bbcurr->getParent());
     Builder.CreateCondBr(E1, bbtrue, bbfalse);
     
     Builder.SetInsertPoint(bbtrue);
     Node.getE2()->accept(*this);
+    Value *E2 = V;
+    Builder.CreateBr(bbnew);
 
     Builder.SetInsertPoint(bbfalse);
     Node.getE3()->accept(*this);
+    Value *E3 = V;
+    Builder.CreateBr(bbnew);
 
-    Builder.SetInsertPoint(bbcurr);
+    Builder.SetInsertPoint(bbnew);
+    PHINode* phi;
+    llvm::Type *phiType;
+    if (Node.getNodeType() == TypeBool) {
+      phiType = Int1Ty;
+    }
+    if (Node.getNodeType() == TypeInt) {
+      phiType = Int32Ty;
+    }
+    phi = Builder.CreatePHI(phiType, 2);
+
+    phi->addIncoming(E2, bbtrue);
+    phi->addIncoming(E3, bbfalse);
+
+    V = phi;
+
+    numif++;
     
     return;
   }
