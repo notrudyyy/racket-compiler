@@ -101,7 +101,7 @@ public:
         return;
       }
     }
-    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::log_and || Node.getOp() == tok::log_or) {
+    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte) {
       Node.getE1()->accept(*this);
       Value *E1 = V;
       Node.getE2()->accept(*this);
@@ -120,10 +120,6 @@ public:
         V = Builder.CreateICmpSGT(E1, E2);
       } else if (Node.getOp() == tok::cmp_gte) {
         V = Builder.CreateICmpSGE(E1, E2);
-      } else if (Node.getOp() == tok::log_and) {
-        V = Builder.CreateAnd(E1, E2);
-      } else if (Node.getOp() == tok::log_or) {
-        V = Builder.CreateOr(E1, E2);
       }
       return;
     }
@@ -174,11 +170,13 @@ public:
     Node.getE2()->accept(*this);
     Value *E2 = V;
     Builder.CreateBr(bbnew);
+    BasicBlock *bbaftertrue = Builder.GetInsertBlock();
 
     Builder.SetInsertPoint(bbfalse);
     Node.getE3()->accept(*this);
     Value *E3 = V;
     Builder.CreateBr(bbnew);
+    BasicBlock *bbafterfalse = Builder.GetInsertBlock();
 
     Builder.SetInsertPoint(bbnew);
     PHINode* phi;
@@ -191,8 +189,8 @@ public:
     }
     phi = Builder.CreatePHI(phiType, 2);
 
-    phi->addIncoming(E2, bbtrue);
-    phi->addIncoming(E3, bbfalse);
+    phi->addIncoming(E2, bbaftertrue);
+    phi->addIncoming(E3, bbafterfalse);
 
     V = phi;
 

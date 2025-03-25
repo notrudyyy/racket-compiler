@@ -75,7 +75,31 @@ Expr *Parser::parseExpr() {
     return new If(E1, E2, E3);
   }
 
-  if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte, TokenKind::log_and, TokenKind::log_or)) {
+  if (Tok.is(TokenKind::log_and)) {
+    advance();
+    
+    Expr *E1 = parseExpr();
+    Expr *E2 = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new If(E1, new If(E2, new Bool("#t"), new Bool("#f")), new Bool("#f"));
+  }
+
+  if (Tok.is(TokenKind::log_or)) {
+    advance();
+    
+    Expr *E1 = parseExpr();
+    Expr *E2 = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new If(E1, new Bool("#t"), new If(E2, new Bool("#t"), new Bool("#f")));
+  }
+
+  if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte)) {
     auto kind = Tok.getKind();
     advance();
     Expr *E1 = parseExpr();
