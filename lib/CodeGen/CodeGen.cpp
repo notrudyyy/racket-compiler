@@ -135,7 +135,7 @@ public:
   };
 
   virtual void visit(Bool &Node) override {
-    V = ConstantInt::get(Int1Ty, Node.getValue() ? 1 : 0, true);
+    V = Node.getValue() ? Builder.getTrue() : Builder.getFalse();
   };
 
   virtual void visit(Var &Node) override {

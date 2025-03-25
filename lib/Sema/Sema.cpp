@@ -73,19 +73,30 @@ public:
       if (!S1.matchType(S2.getType())) {
         return SemaInfo(ErrorTypeMismatch);
       }
-      return SemaInfo(S1.getType());
+      return SemaInfo(TypeBool);
     }
-    if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus || PrimNode.getOp() == tok::cmp_gt || PrimNode.getOp() == tok::cmp_gte || PrimNode.getOp() == tok::cmp_lt || PrimNode.getOp() == tok::cmp_lte) {
+    if (PrimNode.getOp() == tok::log_and || PrimNode.getOp() == tok::log_or) {
       const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
       const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
 
-      if (!S1.matchType(TypeInt) || !S2.matchType(TypeInt)) {
+      if (!S1.matchType(TypeBool) || !S2.matchType(TypeBool)) {
         return SemaInfo(ErrorTypeMismatch);
       }
-      return SemaInfo(TypeInt);
+      return SemaInfo(TypeBool);
     }
-    HasStupidError = true;
-    return SemaInfo(TypeUndefined);
+    SemaInfo::NodeType returnType = TypeUndefined;
+    if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus) {
+      returnType = TypeInt;
+    }
+    if (PrimNode.getOp() == tok::cmp_gt || PrimNode.getOp() == tok::cmp_gte || PrimNode.getOp() == tok::cmp_lt || PrimNode.getOp() == tok::cmp_lte) {
+      returnType = TypeBool;
+    }
+    const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
+    const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
+    if (!S1.matchType(TypeInt) || !S2.matchType(TypeInt)) {
+      return SemaInfo(ErrorTypeMismatch);
+    }
+    return SemaInfo(returnType);
   }
 
   virtual SemaInfo visit(Int &Node) override { return SemaInfo(TypeInt); }
