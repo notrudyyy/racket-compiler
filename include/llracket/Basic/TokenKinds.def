@@ -33,6 +33,10 @@ PUNCTUATOR(log_not, "not")
 // Keywords with feature flags
 KEYWORD(let, KEYALL)
 KEYWORD(cond_if, KEYALL)
+KEYWORD(set, KEYALL)
+KEYWORD(begin, KEYALL)
+KEYWORD(loop_while, KEYALL)
+KEYWORD(type_void, KEYALL)
 
 #undef KEYWORD
 #undef PUNCTUATOR

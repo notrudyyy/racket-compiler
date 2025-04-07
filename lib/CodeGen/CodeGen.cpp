@@ -19,8 +19,9 @@ class ToIRVisitor : public ASTVisitor<void> {
   Constant *Int32Zero;
   Value *V;
   // StringMap<Value *> nameMap;
-  std::vector<std::pair<StringRef, Value*>> nameMap;
+  std::vector<std::tuple<StringRef, Value*, Type*>> nameMap;
   std::uint64_t numif = 0;
+  std::uint64_t numvar = 0;
 
 public:
   using enum SemaInfo::NodeType;
@@ -40,11 +41,18 @@ public:
     BasicBlock *BB = BasicBlock::Create(M->getContext(), "entry", MainFn);
     Builder.SetInsertPoint(BB);
     Tree->accept(*this);
-
-    FunctionType *WriteFnTy = FunctionType::get(VoidTy, {Int32Ty}, false);
-    Function *WriteFn = Function::Create(
-        WriteFnTy, GlobalValue::ExternalLinkage, "write_int", M);
-    Builder.CreateCall(WriteFnTy, WriteFn, {V});
+    const SemaInfo::NodeType &T = Tree->getNodeType();
+    if (T & TypeInt) {
+      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {Int32Ty}, false);
+      Function *WriteFn = Function::Create(
+          WriteFnTy, GlobalValue::ExternalLinkage, "write_int", M);
+      Builder.CreateCall(WriteFnTy, WriteFn, {V});
+    } else if (T & TypeBool) {
+      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {Int32Ty}, false);
+      Function *WriteFn = Function::Create(
+          WriteFnTy, GlobalValue::ExternalLinkage, "write_bool", M);
+      Builder.CreateCall(WriteFnTy, WriteFn, {V});
+    }
     Builder.CreateRet(Int32Zero);
   }
 
@@ -63,10 +71,6 @@ public:
       Node.accept(*this);
       return;
     }
-    if (llvm::isa<Let>(Node)) {
-      Node.accept(*this);
-      return;
-    }
     if (llvm::isa<Bool>(Node)) {
       Node.accept(*this);
       return;
@@ -75,33 +79,40 @@ public:
       Node.accept(*this);
       return;
     }
+    if (llvm::isa<Void>(Node)) {
+      Node.accept(*this);
+      return;
+    }
+    if (llvm::isa<Begin>(Node)) {
+      Node.accept(*this);
+      return;
+    }
   };
 
   virtual void visit(Prim &Node) override {
     if (Node.getOp() == tok::read) {
       Function *ReadFn;
-      if ((ReadFn = M->getFunction("read_int")) == nullptr) {
-        FunctionType *ReadFty = FunctionType::get(Int32Ty, {PtrTy}, false);
+      if ((ReadFn = M->getFunction("read_value")) == nullptr) {
+        FunctionType *ReadFty = FunctionType::get(Int32Ty, false);
         ReadFn = Function::Create(ReadFty, GlobalValue::ExternalLinkage,
-                                  "read_int", M);
+                                  "read_value", M);
       }
-      AllocaInst *ReadInput =
-          Builder.CreateAlloca(PtrTy, nullptr, "read_input");
-      V = Builder.CreateCall(ReadFn, {ReadInput});
+      V = Builder.CreateCall(ReadFn);
       return;
     }
-    if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not) {
+    if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not || Node.getOp() == tok::kw_set) {
       if (Node.getE1() and !Node.getE2()) {
         Node.getE1()->accept(*this);
         if (Node.getOp() == tok::minus) {
           V = Builder.CreateNSWNeg(V);
-        } else {
+        } else if (Node.getOp() == tok::log_not) {
           V = Builder.CreateNot(V);
+        } else {
         }
         return;
       }
     }
-    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte) {
+    if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::kw_let) {
       Node.getE1()->accept(*this);
       Value *E1 = V;
       Node.getE2()->accept(*this);
@@ -120,6 +131,8 @@ public:
         V = Builder.CreateICmpSGT(E1, E2);
       } else if (Node.getOp() == tok::cmp_gte) {
         V = Builder.CreateICmpSGE(E1, E2);
+      } else if (Node.getOp() == tok::kw_let) {
+        nameMap.pop_back();
       }
       return;
     }
@@ -135,26 +148,35 @@ public:
     V = Node.getValue() ? Builder.getTrue() : Builder.getFalse();
   };
 
+  virtual void visit(Void &Node) override {
+    llvm::Type::voi
+  }
+
   virtual void visit(Var &Node) override {
+    if (Node.getValue()) {
+      Node.getValue()->accept(*this);
+      Value *varVal = V;
+      
+      Type *varType;
+      if (Node.getNodeType() == TypeInt) {
+        varType = Int32Ty;
+      } else if (Node.getNodeType() == TypeBool) {
+        varType = Int1Ty;
+      }
+      
+      auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar));
+      Builder.CreateStore(varVal, ptr);
+      nameMap.emplace_back(Node.getName(), ptr, varType);
+    }
+
     for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
-      std::pair<StringRef, Value*>& pair = *it;
-      if (pair.first == Node.getName()) {
-        V = pair.second;
+      std::tuple<StringRef, Value*, Type*>& tup = *it;
+      if (std::get<StringRef>(tup) == Node.getName()) {
+        V = Builder.CreateLoad(std::get<Type*>(tup), std::get<Value*>(tup));
         return;
       }
     }
   };
-
-  virtual void visit(Let &Node) override {
-    Var *var = Node.getVar();
-    var->getValue()->accept(*this);
-    
-    nameMap.emplace_back(var->getName(), V);
-    Node.getEBody()->accept(*this);
-    nameMap.pop_back();
-    
-    return;
-  }
 
   virtual void visit(If &Node) override {
     Node.getE1()->accept(*this);
@@ -180,7 +202,7 @@ public:
 
     Builder.SetInsertPoint(bbnew);
     PHINode* phi;
-    llvm::Type *phiType;
+    Type *phiType;
     if (Node.getNodeType() == TypeBool) {
       phiType = Int1Ty;
     }
@@ -197,6 +219,10 @@ public:
     numif++;
     
     return;
+  }
+
+  virtual void visit(Begin& Node) override {
+
   }
 };
 }; // namespace

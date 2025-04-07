@@ -33,6 +33,12 @@ Expr *Parser::parseExpr() {
     return Ret;
   }
 
+  if (Tok.is(TokenKind::kw_type_void)) {
+    Void *Ret = new Void();
+    advance();
+    return Ret;
+  }
+
   if (Tok.is(TokenKind::var)) {
     Var *Ret = new Var(Tok.getText());
     advance();
@@ -59,7 +65,52 @@ Expr *Parser::parseExpr() {
     Expr *EBody = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Let(VarName, EVar, EBody);
+    return new Prim(TokenKind::kw_let, VarName, EVar, EBody);
+  }
+
+  if (Tok.is(TokenKind::kw_set)) {
+    advance();
+    
+    StringRef VarName = Tok.getText();
+    advance();
+
+    Expr *EVar = parseExpr();
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+
+    return new Prim(TokenKind::kw_set, VarName, EVar);
+  }
+
+  if (Tok.is(TokenKind::kw_begin)) {
+    advance();
+
+    std::vector<Expr*> exprs;
+    while (Tok.getKind() != TokenKind::r_paren) {
+      exprs.push_back(parseExpr());
+    }
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+
+    if (exprs.size() == 0)
+      return ErrorHandler();
+    
+    Expr *last = exprs.back();
+    exprs.pop_back();
+    return new Begin(exprs, last);
+  }
+
+  if (Tok.is(TokenKind::kw_loop_while)) {
+    advance();
+    
+    Expr *cond = parseExpr();
+    Expr *body = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new Prim(TokenKind::kw_loop_while, cond, body);
   }
 
   if (Tok.is(TokenKind::kw_cond_if)) {

@@ -13,9 +13,10 @@ class Expr;
 class Prim;
 class Int;
 class Var;
-class Let;
 class Bool;
 class If;
+class Begin;
+class Void;
 
 class SemaInfo;
 
@@ -28,14 +29,24 @@ public:
   virtual T visit(Prim &) = 0;
   virtual T visit(Int &) = 0;
   virtual T visit(Var &) = 0;
-  virtual T visit(Let &) = 0;
   virtual T visit(Bool &) = 0;
   virtual T visit(If &) = 0;
+  virtual T visit(Begin &) = 0;
+  virtual T visit(Void &) = 0;
 };
 
 class SemaInfo {
 public:
-  enum NodeType { TypeUndefined, TypeBool, TypeInt };
+  enum NodeType { TypeUndefined = 1 << 0, TypeBool = 1 << 1, TypeInt = 1 << 2, TypeVoid = 1 << 3};
+  friend inline NodeType operator|(NodeType a, NodeType b) {
+    return static_cast<NodeType>(static_cast<int>(a) | static_cast<int>(b));
+  };
+  friend inline NodeType operator&(NodeType a, NodeType b) {
+    return static_cast<NodeType>(static_cast<int>(a) & static_cast<int>(b));
+  };
+  friend inline NodeType operator~(NodeType a) {
+    return static_cast<NodeType>(~static_cast<int>(a));
+  };
   enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch };
 
 private:
@@ -46,7 +57,7 @@ public:
   SemaInfo(NodeType Type) : Type(Type), Error(ErrorNone) {}
   SemaInfo(ErrorCode Error) : Type(TypeUndefined), Error(Error) {}
 
-  bool matchType(NodeType Type) const { return Type == this->Type; }
+  bool matchType(NodeType Type) const { return Type & this->Type; }
 
   NodeType getType() const { return Type; }
   ErrorCode getError() const { return Error; }
@@ -82,7 +93,7 @@ public:
 
 class Expr : public AST {
 public:
-  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprLet, ExprBool, ExprIf};
+  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprBool, ExprIf, ExprBegin, ExprVoid};
 
 private:
   const ExprKind Kind;
@@ -119,26 +130,6 @@ public:
   static bool classof(const Expr *E) { return true; }
 };
 
-class Let :  public Expr {
-  Var *V = NULL;
-  Expr *EBody = NULL;
-
-public:
-  Let(StringRef VarName, Expr *EVar, Expr *EBody)
-      : Expr(ExprLet), V(new Var(VarName, EVar)), EBody(EBody) {};
-
-  Var *getVar() const { return V; };
-  Expr *getEBody() const { return EBody; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return E->getKind() == ExprLet; }
-};
-
 class Prim : public Expr {
   TokenKind Op;
   Expr *E1 = NULL;
@@ -149,6 +140,8 @@ public:
   Prim(TokenKind Op, Expr *E1) : Expr(ExprPrim), Op(Op), E1(E1) {};
   Prim(TokenKind Op, Expr *E1, Expr *E2)
       : Expr(ExprPrim), Op(Op), E1(E1), E2(E2) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Expr(ExprPrim), Op(Op), E1(new Var(VarName, EVar)) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Expr(ExprPrim), Op(Op), E1(new Var(VarName, EVar)), E2(EBody) {};
 
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };
@@ -215,6 +208,37 @@ public:
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 
   static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
+};
+class Begin : public Expr {
+  std::vector<Expr*> exprs;
+  Expr *last;
+
+public:
+  Begin(std::vector<Expr*> exprs, Expr *last) : Expr(ExprBegin), exprs(exprs), last(last) {};
+
+  std::vector<Expr*> getExprs() const { return exprs; };
+  Expr* getLast() const { return last; };
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+
+  static bool classof(const Expr *E) { return E->getKind() == ExprBegin; }
+};
+
+class Void : public Expr {
+public:
+  Void() : Expr(ExprVoid) {};
+  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
+    const SemaInfo &S = V.visit(*this);
+    this->nodeType = S.getType();
+    return S;
+  }
+  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+
+  static bool classof(const Expr *E) { return true; }
 };
 
 #endif

@@ -56,9 +56,6 @@ void Lexer::next(Token &token) {
         formToken(token, ++End, TokenKind::cmp_equal);
         return;
       }
-      Diags.report(getLoc(), diag::err_unknown_token, *BufferPtr);
-      formToken(token, End, TokenKind::unknown);
-      return;
     }
     if (Text == "and") {
       formToken(token, End, TokenKind::log_and);
@@ -74,6 +71,24 @@ void Lexer::next(Token &token) {
     }
     if (Text == "if") {
       formToken(token, End, TokenKind::kw_cond_if);
+      return;
+    }
+    if (Text == "begin") {
+      formToken(token, End, TokenKind::kw_begin);
+      return;
+    }
+    if (Text == "void") {
+      formToken(token, End, TokenKind::kw_type_void);
+      return;
+    }
+    if (Text == "set") {
+      if (*End == '!') {
+        formToken(token, ++End, TokenKind::kw_set);
+        return;
+      }
+    }
+    if (Text == "while") {
+      formToken(token, End, TokenKind::kw_loop_while);
       return;
     }
     formToken(token, End, TokenKind::var);
