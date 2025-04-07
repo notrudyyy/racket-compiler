@@ -1,8 +1,11 @@
 #ifndef LLRACKET_AST_AST_H
 #define LLRACKET_AST_AST_H
 
+#define __cplusplus 201907L
+
 #include "llracket/Lexer/Token.h"
 #include <any>
+#include <bit>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/StringRef.h>
 
@@ -37,38 +40,62 @@ public:
 
 class SemaInfo {
 public:
-  enum NodeType { TypeUndefined = 1 << 0, TypeBool = 1 << 1, TypeInt = 1 << 2, TypeVoid = 1 << 3};
-  friend inline NodeType operator|(NodeType a, NodeType b) {
+  enum NodeType { TypeUndefined = 1ULL << 0, TypeBool = 1ULL << 1, TypeInt = 1ULL << 2, TypeVoid = 1ULL << 3};
+  friend inline NodeType operator|(const NodeType &a, const NodeType &b) {
     return static_cast<NodeType>(static_cast<int>(a) | static_cast<int>(b));
   };
-  friend inline NodeType operator&(NodeType a, NodeType b) {
+  friend inline NodeType operator&(const NodeType &a, const NodeType &b) {
     return static_cast<NodeType>(static_cast<int>(a) & static_cast<int>(b));
   };
-  friend inline NodeType operator~(NodeType a) {
+  friend inline NodeType operator~(const NodeType &a) {
     return static_cast<NodeType>(~static_cast<int>(a));
   };
-  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch };
+
+  inline bool operator==(const SemaInfo &S) {
+    return this->Type == S.Type;
+  }
 
 private:
-  const NodeType Type;
-  const ErrorCode Error;
+  NodeType Type;
+  inline bool matchType(NodeType Type) const { return Type & this->Type; }
+  inline bool isValidType() const { return !matchType(~TypeUndefined); }
 
 public:
-  SemaInfo(NodeType Type) : Type(Type), Error(ErrorNone) {}
-  SemaInfo(ErrorCode Error) : Type(TypeUndefined), Error(Error) {}
+  SemaInfo(NodeType Type) : Type(Type) {}
 
-  bool matchType(NodeType Type) const { return Type & this->Type; }
+
+  bool ensureType(NodeType Type) {
+    if (!this->matchType(Type)) {
+      return false;
+    }
+    this->Type = this->Type & Type;
+    return true;
+  }
+
+  static bool mutuallyEnsureType(SemaInfo* S1, SemaInfo* S2, bool allowAmbiguity = false) {
+    if ((!allowAmbiguity && (S1->isAmbiguousType() && S2->isAmbiguousType())) || !S1->matchType(S2->Type)) {
+      return false;
+    }
+  
+    NodeType mutual = S1->Type & S2->Type;
+    S1->Type = mutual;
+    S2->Type = mutual;
+    return true;
+  }
+
+  inline bool isAmbiguousType() const { return std::popcount(static_cast<std::uint64_t>(this->Type)) != 1; }
 
   NodeType getType() const { return Type; }
-  ErrorCode getError() const { return Error; }
 };
 
 class AST {
 public:
-  SemaInfo::NodeType nodeType;
-  SemaInfo::NodeType getNodeType() const { return nodeType; };
-  virtual ~AST() {}
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) = 0;
+  SemaInfo *typeInfo;
+  std::string name;
+  SemaInfo::NodeType getNodeType() const { return typeInfo->getType(); };
+  AST(const std::string &name) : name(name) {}
+  // virtual ~AST() {}
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) = 0;
   virtual void accept(ASTVisitor<void> &V) = 0;
 };
 
@@ -77,15 +104,15 @@ class Program : public AST {
   ProgramInfo Info;
 
 public:
-  Program(Expr *E) : E(E) {};
-  Program(Expr *E, ProgramInfo Info) : E(E), Info(Info) {};
+  Program(Expr *E) : Program(E, ProgramInfo()) {};
+  Program(Expr *E, ProgramInfo Info) : AST("Program"), E(E), Info(Info) {};
 
   Expr *getExpr() const { return E; };
   ProgramInfo getInfo() const { return Info; };
 
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -99,12 +126,12 @@ private:
   const ExprKind Kind;
 
 public:
-  Expr(ExprKind Kind) : Kind(Kind) {}
+  Expr(ExprKind Kind, const std::string exprname="Expr") : AST(exprname), Kind(Kind) {}
 
   ExprKind getKind() const { return Kind; }
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -115,14 +142,14 @@ class Var : public Expr {
   Expr *Value = NULL;
 
 public:
-  Var(StringRef Name) : Expr(ExprVar), Name(Name) {};
-  Var(StringRef Name, Expr *Value) : Expr(ExprVar), Name(Name), Value(Value) {};
+  Var(StringRef Name) : Var(Name, NULL) {};
+  Var(StringRef Name, Expr *Value) : Expr(ExprVar, "Var"), Name(Name), Value(Value) {};
   
   StringRef getName() const { return Name; };
   Expr *getValue() const { return Value; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -136,19 +163,19 @@ class Prim : public Expr {
   Expr *E2 = NULL;
 
 public:
-  Prim(TokenKind Op) : Expr(ExprPrim), Op(Op) {};
-  Prim(TokenKind Op, Expr *E1) : Expr(ExprPrim), Op(Op), E1(E1) {};
+  Prim(TokenKind Op) : Prim(Op, NULL, NULL) {};
+  Prim(TokenKind Op, Expr *E1) : Prim(Op, E1, NULL) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Prim(Op, new Var(VarName, EVar), NULL) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Prim(Op, new Var(VarName, EVar), EBody) {};
   Prim(TokenKind Op, Expr *E1, Expr *E2)
-      : Expr(ExprPrim), Op(Op), E1(E1), E2(E2) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Expr(ExprPrim), Op(Op), E1(new Var(VarName, EVar)) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Expr(ExprPrim), Op(Op), E1(new Var(VarName, EVar)), E2(EBody) {};
+      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2) {};
 
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -160,11 +187,11 @@ class Int : public Expr {
   StringRef Value;
 
 public:
-  Int(StringRef Value) : Expr(ExprInt), Value(Value) {};
+  Int(StringRef Value) : Expr(ExprInt, "Int"), Value(Value) {};
   StringRef getValue() const { return Value; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -176,11 +203,11 @@ class Bool : public Expr {
   bool Value;
 
 public:
-  Bool(StringRef Value) : Expr(ExprInt), Value(Value == "#t") {};
+  Bool(StringRef Value) : Expr(ExprInt, "Bool"), Value(Value == "#t") {};
   bool getValue() const { return Value; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -195,14 +222,14 @@ class If : public Expr {
 
 public:
   If(Expr *E1, Expr *E2, Expr *E3)
-      : Expr(ExprIf), E1(E1), E2(E2), E3(E3) {};
+      : Expr(ExprIf, "If"), E1(E1), E2(E2), E3(E3) {};
 
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
   Expr *getE3() const { return E3; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -214,13 +241,13 @@ class Begin : public Expr {
   Expr *last;
 
 public:
-  Begin(std::vector<Expr*> exprs, Expr *last) : Expr(ExprBegin), exprs(exprs), last(last) {};
+  Begin(std::vector<Expr*> exprs, Expr *last) : Expr(ExprBegin, "Begin"), exprs(exprs), last(last) {};
 
   std::vector<Expr*> getExprs() const { return exprs; };
   Expr* getLast() const { return last; };
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
@@ -230,10 +257,10 @@ public:
 
 class Void : public Expr {
 public:
-  Void() : Expr(ExprVoid) {};
-  virtual SemaInfo accept(ASTVisitor<SemaInfo> &V) override {
-    const SemaInfo &S = V.visit(*this);
-    this->nodeType = S.getType();
+  Void() : Expr(ExprVoid, "Void") {};
+  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
+    SemaInfo *S = V.visit(*this);
+    this->typeInfo = S;
     return S;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };

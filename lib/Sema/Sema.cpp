@@ -2,60 +2,92 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/raw_ostream.h"
 #include <vector>
+#include <deque>
+#include <iostream>
 
 namespace {
-class ProgramCheck : public ASTVisitor<SemaInfo> {
-  std::vector<std::pair<StringRef, SemaInfo::NodeType>> Context;
-  bool HasStupidError;
+class ProgramCheck : public ASTVisitor<SemaInfo*> {
+  std::deque<std::string&> callstack;
+  std::vector<std::pair<StringRef, SemaInfo*>> Context;
 
 public:
   using enum SemaInfo::NodeType;
-  using enum SemaInfo::ErrorCode;
-
-  ProgramCheck() : HasStupidError(false) {}
-
-  bool hasError() { return HasStupidError; }
-
-  virtual SemaInfo visit(Program &Node) override {
-    if (llvm::isa<Program>(Node)) {
-      return Node.getExpr()->accept(*this);
-    }
-    HasStupidError = true;
-    return SemaInfo(TypeUndefined);
+  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, EnumErrorCount };
+  std::string errorString[EnumErrorCount] = {
+    "ErrorNone",
+    "ErrorTypeMismatch",
+    "ErrorUndefinedVar",
+    "ErrorBranchTypeMismatch",
+    "ErrorAmbiguousType",
+    "ErrorUnexpectedASTNode",
   };
 
-  virtual SemaInfo visit(Expr &Node) override {
-    if (llvm::isa<Prim>(Node)) {
-      return Node.accept(*this);
+  void raiseError(ErrorCode err) {
+    std::cerr << "Encountered error while peforming semantic analysis: " << errorString[err] << std::endl;
+    std::cerr << "Traceback:" << std::endl;
+
+    std::uint64_t count = 0;
+    while (!callstack.empty()) {
+      std::cerr << "\t" << count << "." << "\t" << callstack.front() << std::endl;
+      callstack.pop_front();
     }
-    if (llvm::isa<Int>(Node)) {
-      return Node.accept(*this);
-    }
-    if (llvm::isa<Var>(Node)) {
-      return Node.accept(*this);
-    }
-    if (llvm::isa<Bool>(Node)) {
-      return Node.accept(*this);
-    }
-    if (llvm::isa<If>(Node)) {
-      return Node.accept(*this);
-    }
-    if (llvm::isa<Void>(Node)) {
-      return Node.accept(*this);
-    }
-    if (llvm::isa<Begin>(Node)) {
-      return Node.accept(*this);
-    }
-    HasStupidError = true;
-    return SemaInfo(TypeUndefined);
+
+    throw std::runtime_error(errorString[err]);
   }
 
-  virtual SemaInfo visit(Prim &Node) override {
-    auto &PrimNode = llvm::cast<Prim>(Node);
-    if (PrimNode.getOp() == tok::read) {
-      return SemaInfo(TypeInt | TypeBool);
+  SemaInfo *visitNode(AST &node) {
+    callstack.push_back(node.name);
+    SemaInfo *S = node.accept(*this);
+    callstack.pop_back();
+    return S;
+  }
+
+  SemaInfo *visitNode(AST *node) {
+    return visitNode(*node);
+  }
+
+  void ensureOrRaise(SemaInfo *S, SemaInfo::NodeType t) {
+    if (!S->ensureType(t)) {
+      raiseError(ErrorTypeMismatch);
     }
-    if (PrimNode.getE1() and !PrimNode.getE2()) {
+  }
+
+  void ensureOrRaise(SemaInfo *S1, SemaInfo *S2, bool allowAmbiguity = false) {
+    if (SemaInfo::mutuallyEnsureType(S1, S2, allowAmbiguity)) {
+      raiseError(ErrorBranchTypeMismatch);
+    }
+  }
+
+  void ifAmbigRaise(SemaInfo *S) {
+    if (S->isAmbiguousType()) {
+      raiseError(ErrorAmbiguousType);
+    }
+  }
+
+  virtual SemaInfo *visit(Program &Node) override {
+    if (llvm::isa<Program>(Node)) {
+      return visitNode(Node.getExpr());
+    }
+    raiseError(ErrorUnexpectedASTNode);
+  };
+
+  virtual SemaInfo *visit(Expr &Node) override {
+    if (llvm::isa<Prim, Int, Var, Bool, If, Void, Begin>(Node)) {
+      return visitNode(Node);
+    }
+    raiseError(ErrorUnexpectedASTNode);
+  }
+
+  virtual SemaInfo *visit(Prim &Node) override {
+    auto &PrimNode = llvm::cast<Prim>(Node);
+    
+    // Read
+    if (PrimNode.getOp() == tok::read) {
+      return new SemaInfo(TypeInt | TypeBool);
+    }
+
+    // Minus, Logical Not, Set
+    if (PrimNode.getE1() && !PrimNode.getE2()) {
       SemaInfo::NodeType expectedType = TypeUndefined;
       SemaInfo::NodeType returnType = TypeUndefined;
       if (PrimNode.getOp() == tok::minus) {
@@ -70,115 +102,112 @@ public:
         expectedType = ~TypeUndefined;
         returnType = TypeVoid;
       }
-      const SemaInfo &S = PrimNode.getE1()->accept(*this);
-      if (!S.matchType(expectedType)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-      return SemaInfo(returnType);
+      ensureOrRaise(visitNode(PrimNode.getE1()), expectedType);
+      return new SemaInfo(returnType);
     }
+
+    // Equal
     if (PrimNode.getOp() == tok::cmp_equal) {
-      const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
-      const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
+      SemaInfo *S1 = visitNode(PrimNode.getE1());
+      SemaInfo *S2 = visitNode(PrimNode.getE2());
 
-      if (!S1.matchType(S2.getType())) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-      return SemaInfo(TypeBool);
+      ensureOrRaise(S1, S2);
+      ifAmbigRaise(S1);
+      return new SemaInfo(TypeBool);
     }
-    if (PrimNode.getOp() == tok::log_and || PrimNode.getOp() == tok::log_or) {
-      const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
-      const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
 
-      if (!S1.matchType(TypeBool) || !S2.matchType(TypeBool)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-      return SemaInfo(TypeBool);
+    // Logical And, Logical Or
+    if ((PrimNode.getOp() == tok::log_and) || (PrimNode.getOp() == tok::log_or)) {
+      SemaInfo *S1 = visitNode(PrimNode.getE1());
+      SemaInfo *S2 = visitNode(PrimNode.getE2());
+
+      ensureOrRaise(S1, TypeBool);
+      ensureOrRaise(S2, TypeBool);
+      return new SemaInfo(TypeBool);
     }
+
+    // Let
     if (PrimNode.getOp() == tok::kw_let) {
-      const SemaInfo &Svar = PrimNode.getE1()->accept(*this);
-      const SemaInfo &Sbody = PrimNode.getE2()->accept(*this);
+      SemaInfo *Svar = visitNode(PrimNode.getE1());
+      SemaInfo *Sbody = visitNode(PrimNode.getE2());
 
-      if (!Svar.matchType(~TypeUndefined)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-
-      return SemaInfo(Sbody.getType());
+      ifAmbigRaise(Svar);
+      return Sbody;
     }
+
+    // While
     if (PrimNode.getOp() == tok::kw_loop_while) {
-      const SemaInfo &Scond = PrimNode.getE1()->accept(*this);
-      const SemaInfo &Sbody = PrimNode.getE2()->accept(*this);
+      SemaInfo *Scond = visitNode(PrimNode.getE1());
+      SemaInfo *Sbody = visitNode(PrimNode.getE2());
 
-      if (!Scond.matchType(TypeBool) || !Sbody.matchType(~TypeUndefined)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
-
-      return SemaInfo(TypeVoid);
+      ensureOrRaise(Scond, TypeBool);
+      ifAmbigRaise(Sbody);
+      return new SemaInfo(TypeVoid);
     }
+
+    // Plus, Minus, <, <=, >, >=
     SemaInfo::NodeType returnType = TypeUndefined;
     if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus) {
       returnType = TypeInt;
-    }
-    if (PrimNode.getOp() == tok::cmp_gt || PrimNode.getOp() == tok::cmp_gte || PrimNode.getOp() == tok::cmp_lt || PrimNode.getOp() == tok::cmp_lte) {
+    } else if (PrimNode.getOp() == tok::cmp_gt || PrimNode.getOp() == tok::cmp_gte || PrimNode.getOp() == tok::cmp_lt || PrimNode.getOp() == tok::cmp_lte) {
       returnType = TypeBool;
+    } else {
+      raiseError(ErrorUnexpectedASTNode);
     }
-    const SemaInfo &S1 = PrimNode.getE1()->accept(*this);
-    const SemaInfo &S2 = PrimNode.getE2()->accept(*this);
-    if (!S1.matchType(TypeInt) || !S2.matchType(TypeInt) || returnType == TypeUndefined) {
-      return SemaInfo(ErrorTypeMismatch);
-    }
-    return SemaInfo(returnType);
+
+    SemaInfo *S1 = visitNode(PrimNode.getE1());
+    SemaInfo *S2 = visitNode(PrimNode.getE2());
+    ensureOrRaise(S1, TypeInt);
+    ensureOrRaise(S2, TypeInt);
+    return new SemaInfo(returnType);
   }
 
-  virtual SemaInfo visit(Int &Node) override { return SemaInfo(TypeInt); }
-  virtual SemaInfo visit(Bool &Node) override { return SemaInfo(TypeBool); }
-  virtual SemaInfo visit(Void &Node) override { return SemaInfo(TypeVoid); }
+  virtual SemaInfo *visit(Int &Node) override { return new SemaInfo(TypeInt); }
+  virtual SemaInfo *visit(Bool &Node) override { return new SemaInfo(TypeBool); }
+  virtual SemaInfo *visit(Void &Node) override { return new SemaInfo(TypeVoid); }
 
-  virtual SemaInfo visit(Var &Node) override {
+  virtual SemaInfo *visit(Var &Node) override {
     auto &VarNode = llvm::cast<Var>(Node);
     
     if (VarNode.getValue()) {
-      const SemaInfo &S = VarNode.getValue()->accept(*this);
-      return SemaInfo(S.getType());
+      SemaInfo *S = visitNode(VarNode.getValue());
+      ifAmbigRaise(S);
+      return new SemaInfo(S->getType());
     }
 
     for (auto it = Context.rbegin(); it != Context.rend(); it++) {
       StringRef& temp = (*it).first;
       if (temp == VarNode.getName()) {
-        return SemaInfo((*it).second);
+        return new SemaInfo((*it).second->getType());
       }
     }
 
-    return SemaInfo(ErrorUndefinedVar);
+    raiseError(ErrorUndefinedVar);
   }
 
-  virtual SemaInfo visit(If &Node) override {
-    const SemaInfo &S1 = Node.getE1()->accept(*this);
-    if (!S1.matchType(TypeBool)) {
-      return SemaInfo(ErrorTypeMismatch);
-    }
+  virtual SemaInfo *visit(If &Node) override {
+    SemaInfo *S1 = visitNode(Node.getE1());
+    ensureOrRaise(S1, TypeBool);
 
-    const SemaInfo &S2 = Node.getE2()->accept(*this);
-    const SemaInfo &S3 = Node.getE3()->accept(*this);
+    SemaInfo *S2 = visitNode(Node.getE2());
+    SemaInfo *S3 = visitNode(Node.getE3());
+    ensureOrRaise(S2, S3, true);
 
-    if (S2.getType() != S3.getType()) {
-      return SemaInfo(ErrorBranchTypeMismatch);
-    }
-
-    return SemaInfo(S2.getType());
+    // We do this to allow ambiguous if's to be resolved later.
+    // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
+    // be resolved when we return to the '+' AST node.
+    Node.getE3()->typeInfo = S2;
+    return S2;
   }
 
-  virtual SemaInfo visit(Begin &Node) override {
+  virtual SemaInfo *visit(Begin &Node) override {
     const std::vector<Expr*> &exprs = Node.getExprs();
     for (auto expr : exprs) {
-      const SemaInfo &S = expr->accept(*this);
-      if (S.matchType(TypeUndefined)) {
-        return SemaInfo(ErrorTypeMismatch);
-      }
+      SemaInfo *S = visitNode(expr);
     }
 
-    const SemaInfo &S = Node.getLast()->accept(*this);
-
-    return SemaInfo(S.getType());
+    SemaInfo *S = visitNode(Node.getLast());
+    return S;
   }
 };
 } // namespace
@@ -187,8 +216,6 @@ bool Sema::semantic(AST *Tree) {
   if (!Tree)
     return false;
   ProgramCheck Check;
-  const SemaInfo &S = Tree->accept(Check);
-  if (S.matchType(SemaInfo::NodeType::TypeUndefined) || S.getError() != SemaInfo::ErrorCode::ErrorNone)
-    return false;
-  return !Check.hasError();
+  SemaInfo *S = Tree->accept(Check);
+  return true;
 }
