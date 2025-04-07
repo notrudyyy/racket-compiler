@@ -22,6 +22,7 @@ class ToIRVisitor : public ASTVisitor<void> {
   std::vector<std::tuple<StringRef, Value*, Type*>> nameMap;
   std::uint64_t numif = 0;
   std::uint64_t numvar = 0;
+  std::uint64_t numwhile = 0;
 
 public:
   using enum SemaInfo::NodeType;
@@ -41,18 +42,10 @@ public:
     BasicBlock *BB = BasicBlock::Create(M->getContext(), "entry", MainFn);
     Builder.SetInsertPoint(BB);
     Tree->accept(*this);
-    const SemaInfo::NodeType &T = Tree->getNodeType();
-    if (T & TypeInt) {
-      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {Int32Ty}, false);
-      Function *WriteFn = Function::Create(
-          WriteFnTy, GlobalValue::ExternalLinkage, "write_int", M);
-      Builder.CreateCall(WriteFnTy, WriteFn, {V});
-    } else if (T & TypeBool) {
-      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {Int32Ty}, false);
-      Function *WriteFn = Function::Create(
-          WriteFnTy, GlobalValue::ExternalLinkage, "write_bool", M);
-      Builder.CreateCall(WriteFnTy, WriteFn, {V});
-    }
+    FunctionType *WriteFnTy = FunctionType::get(VoidTy, {V->getType()}, false);
+    Function *WriteFn = Function::Create(
+        WriteFnTy, GlobalValue::ExternalLinkage, Tree->getNodeType() == TypeInt ? "write_int" : "write_bool", M);
+    Builder.CreateCall(WriteFnTy, WriteFn, {V});
     Builder.CreateRet(Int32Zero);
   }
 
@@ -93,11 +86,11 @@ public:
     if (Node.getOp() == tok::read) {
       Function *ReadFn;
       if ((ReadFn = M->getFunction("read_value")) == nullptr) {
-        FunctionType *ReadFty = FunctionType::get(Int32Ty, false);
+        FunctionType *ReadFty = FunctionType::get(Int32Ty, {Int32Ty}, false);
         ReadFn = Function::Create(ReadFty, GlobalValue::ExternalLinkage,
                                   "read_value", M);
       }
-      V = Builder.CreateCall(ReadFn);
+      V = Builder.CreateCall(ReadFn, {ConstantInt::get(Int32Ty, Node.getOp() == TypeInt ? 0 : 1, true)});
       return;
     }
     if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not || Node.getOp() == tok::kw_set) {
@@ -108,9 +101,37 @@ public:
         } else if (Node.getOp() == tok::log_not) {
           V = Builder.CreateNot(V);
         } else {
+          for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
+            std::tuple<StringRef, Value*, Type*>& tup = *it;
+            if (std::get<StringRef>(tup) == static_cast<Var*>(Node.getE1())->getName()) {
+              Builder.CreateStore(V, std::get<Value*>(tup));
+              break;
+            }
+          }
         }
         return;
       }
+    }
+    if (Node.getOp() == tok::kw_loop_while) {
+      BasicBlock *bbcurr = Builder.GetInsertBlock();
+      BasicBlock *bbcond = BasicBlock::Create(M->getContext(), "while.cond"+std::to_string(numwhile), bbcurr->getParent());
+      BasicBlock *bbbody = BasicBlock::Create(M->getContext(), "while.body"+std::to_string(numwhile), bbcurr->getParent());
+      BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "while.after"+std::to_string(numwhile), bbcurr->getParent());
+      
+      Builder.SetInsertPoint(bbcond);
+      Node.getE1()->accept(*this);
+      Value *E1 = V;
+      Builder.CreateCondBr(V, bbbody, bbnew);
+
+      Builder.SetInsertPoint(bbbody);
+      Node.getE2()->accept(*this);
+      Value *E2 = V;
+      Builder.CreateBr(bbcond);
+
+      Builder.SetInsertPoint(bbnew);
+
+      numwhile++;
+      return;
     }
     if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::kw_let) {
       Node.getE1()->accept(*this);
@@ -148,22 +169,14 @@ public:
     V = Node.getValue() ? Builder.getTrue() : Builder.getFalse();
   };
 
-  virtual void visit(Void &Node) override {
-    llvm::Type::voi
-  }
+  virtual void visit(Void &Node) override {}
 
   virtual void visit(Var &Node) override {
     if (Node.getValue()) {
       Node.getValue()->accept(*this);
       Value *varVal = V;
       
-      Type *varType;
-      if (Node.getNodeType() == TypeInt) {
-        varType = Int32Ty;
-      } else if (Node.getNodeType() == TypeBool) {
-        varType = Int1Ty;
-      }
-      
+      Type *varType = V->getType();      
       auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar));
       Builder.CreateStore(varVal, ptr);
       nameMap.emplace_back(Node.getName(), ptr, varType);
@@ -222,7 +235,14 @@ public:
   }
 
   virtual void visit(Begin& Node) override {
+    auto exprs = Node.getExprs();
+    auto lastexpr = Node.getLast();
 
+    for (auto expr : exprs) {
+      expr->accept(*this);
+    }
+
+    lastexpr->accept(*this);
   }
 };
 }; // namespace
