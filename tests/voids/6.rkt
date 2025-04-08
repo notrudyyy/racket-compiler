@@ -1,0 +1,1 @@
+(let ([x (if (eq? 4 5) (read) (read))]) (+ x 10))

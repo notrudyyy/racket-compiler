@@ -88,28 +88,32 @@ public:
     if (Node.getOp() == tok::read) {
       Function *ReadFn;
       if ((ReadFn = M->getFunction("read_value")) == nullptr) {
-        FunctionType *ReadFty = FunctionType::get(Int32Ty, {Int32Ty}, false);
+        FunctionType *ReadFty = FunctionType::get(Node.getNodeType() == TypeInt ? Int32Ty : Int1Ty, {Int32Ty}, false);
         ReadFn = Function::Create(ReadFty, GlobalValue::ExternalLinkage,
                                   "read_value", M);
       }
       V = Builder.CreateCall(ReadFn, {ConstantInt::get(Int32Ty, Node.getNodeType() == TypeInt ? 0 : 1, true)});
       return;
     }
-    if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not || Node.getOp() == tok::kw_set) {
+    if (Node.getOp() == tok::kw_set) {
+      if (Node.getE1() and !Node.getE2()) {
+        for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
+          static_cast<Var*>(Node.getE1())->getValue()->accept(*this);
+          std::tuple<StringRef, Value*, Type*>& tup = *it;
+          if (std::get<StringRef>(tup) == static_cast<Var*>(Node.getE1())->getName()) {
+            Builder.CreateStore(V, std::get<Value*>(tup));
+            break;
+          }
+        }
+    }
+    }
+    if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not) {
       if (Node.getE1() and !Node.getE2()) {
         Node.getE1()->accept(*this);
         if (Node.getOp() == tok::minus) {
           V = Builder.CreateNSWNeg(V);
         } else if (Node.getOp() == tok::log_not) {
           V = Builder.CreateNot(V);
-        } else {
-          for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
-            std::tuple<StringRef, Value*, Type*>& tup = *it;
-            if (std::get<StringRef>(tup) == static_cast<Var*>(Node.getE1())->getName()) {
-              Builder.CreateStore(V, std::get<Value*>(tup));
-              break;
-            }
-          }
         }
         return;
       }
@@ -118,8 +122,9 @@ public:
       BasicBlock *bbcurr = Builder.GetInsertBlock();
       BasicBlock *bbcond = BasicBlock::Create(M->getContext(), "while.cond"+std::to_string(numwhile), bbcurr->getParent());
       BasicBlock *bbbody = BasicBlock::Create(M->getContext(), "while.body"+std::to_string(numwhile), bbcurr->getParent());
-      BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "while.after"+std::to_string(numwhile), bbcurr->getParent());
+      BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "while.after"+std::to_string(numwhile++), bbcurr->getParent());
       
+      Builder.CreateBr(bbcond);
       Builder.SetInsertPoint(bbcond);
       Node.getE1()->accept(*this);
       Builder.CreateCondBr(V, bbbody, bbnew);
@@ -130,7 +135,6 @@ public:
 
       Builder.SetInsertPoint(bbnew);
 
-      numwhile++;
       return;
     }
     if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::kw_let) {
@@ -198,7 +202,7 @@ public:
     BasicBlock *bbcurr = Builder.GetInsertBlock();
     BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true"+std::to_string(numif), bbcurr->getParent());
     BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false"+std::to_string(numif), bbcurr->getParent());
-    BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "if.after"+std::to_string(numif), bbcurr->getParent());
+    BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "if.after"+std::to_string(numif++), bbcurr->getParent());
     Builder.CreateCondBr(E1, bbtrue, bbfalse);
     
     Builder.SetInsertPoint(bbtrue);
@@ -228,8 +232,6 @@ public:
     phi->addIncoming(E3, bbafterfalse);
 
     V = phi;
-
-    numif++;
     
     return;
   }
