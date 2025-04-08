@@ -7,7 +7,7 @@
 
 namespace {
 class ProgramCheck : public ASTVisitor<SemaInfo*> {
-  std::deque<std::string&> callstack;
+  std::deque<std::string> callstack;
   std::vector<std::pair<StringRef, SemaInfo*>> Context;
 
 public:
@@ -22,13 +22,13 @@ public:
     "ErrorUnexpectedASTNode",
   };
 
-  void raiseError(ErrorCode err) {
+  [[noreturn]] void raiseError(ErrorCode err) {
     std::cerr << "Encountered error while peforming semantic analysis: " << errorString[err] << std::endl;
     std::cerr << "Traceback:" << std::endl;
 
     std::uint64_t count = 0;
     while (!callstack.empty()) {
-      std::cerr << "\t" << count << "." << "\t" << callstack.front() << std::endl;
+      std::cerr << "\t" << "#" << count++ << "\t" << callstack.front() << std::endl;
       callstack.pop_front();
     }
 
@@ -46,6 +46,9 @@ public:
     return visitNode(*node);
   }
 
+  // #undef visitNode
+  // #define visitNode(param) (std::cerr << "Calling FunctionName from " << __FUNCTION__ << ":" << __LINE__ << std::endl, visitNodeTemp(param))
+
   void ensureOrRaise(SemaInfo *S, SemaInfo::NodeType t) {
     if (!S->ensureType(t)) {
       raiseError(ErrorTypeMismatch);
@@ -53,7 +56,7 @@ public:
   }
 
   void ensureOrRaise(SemaInfo *S1, SemaInfo *S2, bool allowAmbiguity = false) {
-    if (SemaInfo::mutuallyEnsureType(S1, S2, allowAmbiguity)) {
+    if (!SemaInfo::mutuallyEnsureType(S1, S2, allowAmbiguity)) {
       raiseError(ErrorBranchTypeMismatch);
     }
   }
@@ -64,12 +67,21 @@ public:
     }
   }
 
+  void ifUndefRaise(SemaInfo *S) {
+    if (!S->ensureType(~TypeUndefined)) {
+      raiseError(ErrorTypeMismatch);
+    }
+  }
+
   virtual SemaInfo *visit(Program &Node) override {
     if (llvm::isa<Program>(Node)) {
-      return visitNode(Node.getExpr());
+      SemaInfo *S = visitNode(Node.getExpr());
+      ifAmbigRaise(S);
+      ifUndefRaise(S);
+      return S;
     }
     raiseError(ErrorUnexpectedASTNode);
-  };
+  }
 
   virtual SemaInfo *visit(Expr &Node) override {
     if (llvm::isa<Prim, Int, Var, Bool, If, Void, Begin>(Node)) {
@@ -83,6 +95,21 @@ public:
     
     // Read
     if (PrimNode.getOp() == tok::read) {
+      if (callstack.size() >= 3) {
+        callstack.pop_back();
+        if (callstack.back() == "Var") {
+          callstack.pop_back();
+          if (callstack.back() == "Prim-Let") {
+            callstack.push_back("Var");
+            callstack.push_back("Prim");
+            return new SemaInfo(TypeInt);
+          }
+          callstack.push_back("Var");
+        }
+        else {
+          callstack.push_back("Prim");
+        }
+      }
       return new SemaInfo(TypeInt | TypeBool);
     }
 
@@ -167,17 +194,16 @@ public:
   virtual SemaInfo *visit(Void &Node) override { return new SemaInfo(TypeVoid); }
 
   virtual SemaInfo *visit(Var &Node) override {
-    auto &VarNode = llvm::cast<Var>(Node);
-    
-    if (VarNode.getValue()) {
-      SemaInfo *S = visitNode(VarNode.getValue());
+    if (Node.getValue()) {
+      SemaInfo *S = visitNode(Node.getValue());
       ifAmbigRaise(S);
+      Context.push_back({Node.getName(), S});
       return new SemaInfo(S->getType());
     }
 
     for (auto it = Context.rbegin(); it != Context.rend(); it++) {
       StringRef& temp = (*it).first;
-      if (temp == VarNode.getName()) {
+      if (temp == Node.getName()) {
         return new SemaInfo((*it).second->getType());
       }
     }
@@ -203,7 +229,7 @@ public:
   virtual SemaInfo *visit(Begin &Node) override {
     const std::vector<Expr*> &exprs = Node.getExprs();
     for (auto expr : exprs) {
-      SemaInfo *S = visitNode(expr);
+      visitNode(expr);
     }
 
     SemaInfo *S = visitNode(Node.getLast());
@@ -216,6 +242,6 @@ bool Sema::semantic(AST *Tree) {
   if (!Tree)
     return false;
   ProgramCheck Check;
-  SemaInfo *S = Tree->accept(Check);
+  Tree->accept(Check);
   return true;
 }

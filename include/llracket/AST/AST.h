@@ -1,13 +1,12 @@
 #ifndef LLRACKET_AST_AST_H
 #define LLRACKET_AST_AST_H
 
-#define __cplusplus 201907L
-
 #include "llracket/Lexer/Token.h"
 #include <any>
 #include <bit>
 #include <llvm/ADT/StringMap.h>
 #include <llvm/ADT/StringRef.h>
+#include <vector>
 
 class AST;
 class Program;
@@ -94,7 +93,7 @@ public:
   std::string name;
   SemaInfo::NodeType getNodeType() const { return typeInfo->getType(); };
   AST(const std::string &name) : name(name) {}
-  // virtual ~AST() {}
+  virtual ~AST() {}
   virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) = 0;
   virtual void accept(ASTVisitor<void> &V) = 0;
 };
@@ -168,7 +167,16 @@ public:
   Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Prim(Op, new Var(VarName, EVar), NULL) {};
   Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Prim(Op, new Var(VarName, EVar), EBody) {};
   Prim(TokenKind Op, Expr *E1, Expr *E2)
-      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2) {};
+      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2) {
+        switch (Op)
+        {
+        case TokenKind::kw_let:
+          name.append("-Let");
+          break;
+        default:
+          break;
+        }
+      };
 
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };

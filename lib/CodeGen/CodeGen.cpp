@@ -42,10 +42,12 @@ public:
     BasicBlock *BB = BasicBlock::Create(M->getContext(), "entry", MainFn);
     Builder.SetInsertPoint(BB);
     Tree->accept(*this);
-    FunctionType *WriteFnTy = FunctionType::get(VoidTy, {V->getType()}, false);
-    Function *WriteFn = Function::Create(
-        WriteFnTy, GlobalValue::ExternalLinkage, Tree->getNodeType() == TypeInt ? "write_int" : "write_bool", M);
-    Builder.CreateCall(WriteFnTy, WriteFn, {V});
+    if (Tree->getNodeType() != TypeVoid) {
+      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {V->getType()}, false);
+      Function *WriteFn = Function::Create(
+          WriteFnTy, GlobalValue::ExternalLinkage, Tree->getNodeType() == TypeInt ? "write_int" : "write_bool", M);
+      Builder.CreateCall(WriteFnTy, WriteFn, {V});
+    }
     Builder.CreateRet(Int32Zero);
   }
 
@@ -90,7 +92,7 @@ public:
         ReadFn = Function::Create(ReadFty, GlobalValue::ExternalLinkage,
                                   "read_value", M);
       }
-      V = Builder.CreateCall(ReadFn, {ConstantInt::get(Int32Ty, Node.getOp() == TypeInt ? 0 : 1, true)});
+      V = Builder.CreateCall(ReadFn, {ConstantInt::get(Int32Ty, Node.getNodeType() == TypeInt ? 0 : 1, true)});
       return;
     }
     if (Node.getOp() == tok::minus || Node.getOp() == tok::log_not || Node.getOp() == tok::kw_set) {
@@ -120,12 +122,10 @@ public:
       
       Builder.SetInsertPoint(bbcond);
       Node.getE1()->accept(*this);
-      Value *E1 = V;
       Builder.CreateCondBr(V, bbbody, bbnew);
 
       Builder.SetInsertPoint(bbbody);
       Node.getE2()->accept(*this);
-      Value *E2 = V;
       Builder.CreateBr(bbcond);
 
       Builder.SetInsertPoint(bbnew);
