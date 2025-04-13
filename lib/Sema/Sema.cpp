@@ -61,6 +61,12 @@ public:
     }
   }
 
+  void equalOrRaise(Expr::ExprKind A, Expr::ExprKind B) {
+    if (A != B) {
+      raiseError(ErrorTypeMismatch);
+    }
+  }
+
   void ifAmbigRaise(SemaInfo *S) {
     if (S->isAmbiguousType()) {
       raiseError(ErrorAmbiguousType);
@@ -129,8 +135,64 @@ public:
         expectedType = ~TypeUndefined;
         returnType = TypeVoid;
       }
+      if (PrimNode.getOp() == tok::kw_vec_len) {
+        expectedType = TypeVec;
+        returnType = TypeInt;
+      }
       ensureOrRaise(visitNode(PrimNode.getE1()), expectedType);
       return new SemaInfo(returnType);
+    }
+
+    // Vector Ref
+    if (PrimNode.getOp() == tok::kw_vec_ref) {
+      SemaInfo *S1 = visitNode(Node.getE1());
+      ensureOrRaise(S1, TypeVec);
+
+      SemaInfo *S2 = visitNode(Node.getE2());
+      ensureOrRaise(S2, TypeInt);
+      equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
+
+      int index;
+      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+
+      SemaInfo::NodeType Ret = static_cast<Begin*>(Node.getE1())->getExprs()[index]->getNodeType();
+
+      return new SemaInfo(Ret);
+    }
+
+    // Vector Set
+    if (PrimNode.getOp() == tok::kw_vec_set) {
+      SemaInfo *S1 = visitNode(Node.getE1());
+      ensureOrRaise(S1, TypeVec);
+
+      SemaInfo *S2 = visitNode(Node.getE2());
+      ensureOrRaise(S2, TypeInt);
+      equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
+
+      int index;
+      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+      SemaInfo::NodeType Check = static_cast<Begin*>(Node.getE1())->getExprs()[index]->getNodeType();
+
+      SemaInfo *S3 = visitNode(Node.getE3());
+      ensureOrRaise(S3, Check);
+
+      return new SemaInfo(TypeVoid);
+    }
+
+    // If
+    if (PrimNode.getOp() == tok::kw_cond_if) {
+      SemaInfo *S1 = visitNode(Node.getE1());
+      ensureOrRaise(S1, TypeBool);
+
+      SemaInfo *S2 = visitNode(Node.getE2());
+      SemaInfo *S3 = visitNode(Node.getE3());
+      ensureOrRaise(S2, S3, true);
+
+      // We do this to allow ambiguous if's to be resolved later.
+      // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
+      // be resolved when we return to the '+' AST node.
+      Node.getE3()->typeInfo = S2;
+      return new SemaInfo(S2->getType());
     }
 
     // Equal
@@ -211,25 +273,14 @@ public:
     raiseError(ErrorUndefinedVar);
   }
 
-  virtual SemaInfo *visit(If &Node) override {
-    SemaInfo *S1 = visitNode(Node.getE1());
-    ensureOrRaise(S1, TypeBool);
-
-    SemaInfo *S2 = visitNode(Node.getE2());
-    SemaInfo *S3 = visitNode(Node.getE3());
-    ensureOrRaise(S2, S3, true);
-
-    // We do this to allow ambiguous if's to be resolved later.
-    // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
-    // be resolved when we return to the '+' AST node.
-    Node.getE3()->typeInfo = S2;
-    return S2;
-  }
-
   virtual SemaInfo *visit(Begin &Node) override {
     const std::vector<Expr*> &exprs = Node.getExprs();
     for (auto expr : exprs) {
-      visitNode(expr);
+      ifAmbigRaise(visitNode(expr));
+    }
+
+    if (Node.getLast() == NULL) {
+      return new SemaInfo(TypeVec);
     }
 
     SemaInfo *S = visitNode(Node.getLast());

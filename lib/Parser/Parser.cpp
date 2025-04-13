@@ -123,7 +123,57 @@ Expr *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new If(E1, E2, E3);
+    return new Prim(TokenKind::kw_cond_if, E1, E2, E3);
+  }
+
+  if (Tok.is(TokenKind::kw_vec_init)) {
+    advance();
+
+    std::vector<Expr*> exprs;
+    while (Tok.getKind() != TokenKind::r_paren) {
+      exprs.push_back(parseExpr());
+    }
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new Begin(exprs, NULL);
+  }
+
+  if (Tok.is(TokenKind::kw_vec_len)) {
+    advance();
+
+    Expr *Vec = parseExpr();
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new Prim(TokenKind::kw_vec_len, Vec);
+  }
+
+  if (Tok.is(TokenKind::kw_vec_ref)) {
+    advance();
+
+    Expr *Vec = parseExpr();
+    Expr *Int = parseExpr();
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+
+    return new Prim(TokenKind::kw_vec_ref, Vec, Int);
+  }
+
+  if (Tok.is(TokenKind::kw_vec_set)) {
+    advance();
+
+    Expr *Vec = parseExpr();
+    Expr *Int = parseExpr();
+    Expr *E = parseExpr();
+
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+
+    return new Prim(TokenKind::kw_vec_ref, Vec, Int, E);
   }
 
   if (Tok.is(TokenKind::log_and)) {
@@ -135,7 +185,7 @@ Expr *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new If(E1, new If(E2, new Bool("#t"), new Bool("#f")), new Bool("#f"));
+    return new Prim(TokenKind::kw_cond_if, E1, new Prim(TokenKind::kw_cond_if, E2, new Bool("#t"), new Bool("#f")), new Bool("#f"));
   }
 
   if (Tok.is(TokenKind::log_or)) {
@@ -147,7 +197,7 @@ Expr *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new If(E1, new Bool("#t"), new If(E2, new Bool("#t"), new Bool("#f")));
+    return new Prim(TokenKind::kw_cond_if, E1, new Bool("#t"), new Prim(TokenKind::kw_cond_if, E2, new Bool("#t"), new Bool("#f")));
   }
 
   if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte)) {

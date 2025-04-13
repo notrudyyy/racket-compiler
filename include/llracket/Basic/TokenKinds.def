@@ -37,6 +37,10 @@ KEYWORD(set, KEYALL)
 KEYWORD(begin, KEYALL)
 KEYWORD(loop_while, KEYALL)
 KEYWORD(type_void, KEYALL)
+KEYWORD(vec_init, KEYALL)
+KEYWORD(vec_len, KEYALL)
+KEYWORD(vec_ref, KEYALL)
+KEYWORD(vec_set, KEYALL)
 
 #undef KEYWORD
 #undef PUNCTUATOR

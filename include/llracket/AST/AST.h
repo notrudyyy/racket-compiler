@@ -32,14 +32,13 @@ public:
   virtual T visit(Int &) = 0;
   virtual T visit(Var &) = 0;
   virtual T visit(Bool &) = 0;
-  virtual T visit(If &) = 0;
   virtual T visit(Begin &) = 0;
   virtual T visit(Void &) = 0;
 };
 
 class SemaInfo {
 public:
-  enum NodeType { TypeUndefined = 1ULL << 0, TypeBool = 1ULL << 1, TypeInt = 1ULL << 2, TypeVoid = 1ULL << 3};
+  enum NodeType { TypeUndefined = 1ULL << 0, TypeBool = 1ULL << 1, TypeInt = 1ULL << 2, TypeVoid = 1ULL << 3, TypeVec = 1ULL << 4};
   friend inline NodeType operator|(const NodeType &a, const NodeType &b) {
     return static_cast<NodeType>(static_cast<int>(a) | static_cast<int>(b));
   };
@@ -119,7 +118,7 @@ public:
 
 class Expr : public AST {
 public:
-  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprBool, ExprIf, ExprBegin, ExprVoid};
+  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprBool, ExprBegin, ExprVoid};
 
 private:
   const ExprKind Kind;
@@ -160,14 +159,16 @@ class Prim : public Expr {
   TokenKind Op;
   Expr *E1 = NULL;
   Expr *E2 = NULL;
+  Expr *E3 = NULL;
 
 public:
-  Prim(TokenKind Op) : Prim(Op, NULL, NULL) {};
-  Prim(TokenKind Op, Expr *E1) : Prim(Op, E1, NULL) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Prim(Op, new Var(VarName, EVar), NULL) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Prim(Op, new Var(VarName, EVar), EBody) {};
-  Prim(TokenKind Op, Expr *E1, Expr *E2)
-      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2) {
+  Prim(TokenKind Op) : Prim(Op, NULL, NULL, NULL) {};
+  Prim(TokenKind Op, Expr *E1) : Prim(Op, E1, NULL, NULL) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Prim(Op, new Var(VarName, EVar), NULL, NULL) {};
+  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Prim(Op, new Var(VarName, EVar), EBody, NULL) {};
+  Prim(TokenKind Op, Expr *E1, Expr *E2) : Prim(Op, E1, E2, NULL) {};
+  Prim(TokenKind Op, Expr *E1, Expr *E2, Expr* E3)
+      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2), E3(E3) {
         switch (Op)
         {
         case TokenKind::kw_let:
@@ -181,6 +182,7 @@ public:
   TokenKind getOp() const { return Op; };
   Expr *getE1() const { return E1; };
   Expr *getE2() const { return E2; };
+  Expr *getE3() const { return E3; };
   virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
     SemaInfo *S = V.visit(*this);
     this->typeInfo = S;
@@ -223,27 +225,6 @@ public:
   static bool classof(const Expr *E) { return true; }
 };
 
-class If : public Expr {
-  Expr *E1 = NULL;
-  Expr *E2 = NULL;
-  Expr *E3 = NULL;
-
-public:
-  If(Expr *E1, Expr *E2, Expr *E3)
-      : Expr(ExprIf, "If"), E1(E1), E2(E2), E3(E3) {};
-
-  Expr *getE1() const { return E1; };
-  Expr *getE2() const { return E2; };
-  Expr *getE3() const { return E3; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
-};
 class Begin : public Expr {
   std::vector<Expr*> exprs;
   Expr *last;

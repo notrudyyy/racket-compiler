@@ -23,6 +23,7 @@ class ToIRVisitor : public ASTVisitor<void> {
   std::uint64_t numif = 0;
   std::uint64_t numvar = 0;
   std::uint64_t numwhile = 0;
+  std::uint64_t numvec = 0;
 
 public:
   using enum SemaInfo::NodeType;
@@ -137,6 +138,66 @@ public:
 
       return;
     }
+    if (Node.getOp() == tok::kw_cond_if) {
+      Node.getE1()->accept(*this);
+      Value *E1 = V;
+      
+      BasicBlock *bbcurr = Builder.GetInsertBlock();
+      BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true"+std::to_string(numif), bbcurr->getParent());
+      BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false"+std::to_string(numif), bbcurr->getParent());
+      BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "if.after"+std::to_string(numif++), bbcurr->getParent());
+      Builder.CreateCondBr(E1, bbtrue, bbfalse);
+      
+      Builder.SetInsertPoint(bbtrue);
+      Node.getE2()->accept(*this);
+      Value *E2 = V;
+      Builder.CreateBr(bbnew);
+      BasicBlock *bbaftertrue = Builder.GetInsertBlock();
+
+      Builder.SetInsertPoint(bbfalse);
+      Node.getE3()->accept(*this);
+      Value *E3 = V;
+      Builder.CreateBr(bbnew);
+      BasicBlock *bbafterfalse = Builder.GetInsertBlock();
+
+      Builder.SetInsertPoint(bbnew);
+      PHINode* phi;
+      Type *phiType;
+      if (Node.getNodeType() == TypeBool) {
+        phiType = Int1Ty;
+      }
+      if (Node.getNodeType() == TypeInt) {
+        phiType = Int32Ty;
+      }
+      phi = Builder.CreatePHI(phiType, 2);
+
+      phi->addIncoming(E2, bbaftertrue);
+      phi->addIncoming(E3, bbafterfalse);
+
+      V = phi;
+      
+      return;
+    }
+    if (Node.getOp() == tok::kw_vec_len) {
+      V = ConstantInt::get(Int32Ty, static_cast<Begin*>(Node.getE1())->getExprs().size(), true);
+      return;
+    }
+    if (Node.getOp() == tok::kw_vec_ref) {
+        Node.getE1()->accept(*this);
+        Value *arrptr = V;
+        int index;
+        static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+        V = Builder.CreateExtractValue(arrptr, index);
+        return;
+    }
+    if (Node.getOp() == tok::kw_vec_set) {
+      Node.getE1()->accept(*this);
+      Value *arrptr = V;
+      int index;
+      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+      Node.getE3()->accept(*this);
+      Builder.CreateInsertValue(arrptr, V, index);
+    }
     if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::kw_let) {
       Node.getE1()->accept(*this);
       Value *E1 = V;
@@ -157,6 +218,7 @@ public:
       } else if (Node.getOp() == tok::cmp_gte) {
         V = Builder.CreateICmpSGE(E1, E2);
       } else if (Node.getOp() == tok::kw_let) {
+        Builder.CreateFree(get<Value*>(nameMap.back()));
         nameMap.pop_back();
       }
       return;
@@ -181,7 +243,7 @@ public:
       Value *varVal = V;
       
       Type *varType = V->getType();      
-      auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar));
+      auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar++));
       Builder.CreateStore(varVal, ptr);
       nameMap.emplace_back(Node.getName(), ptr, varType);
     }
@@ -195,56 +257,29 @@ public:
     }
   };
 
-  virtual void visit(If &Node) override {
-    Node.getE1()->accept(*this);
-    Value *E1 = V;
-    
-    BasicBlock *bbcurr = Builder.GetInsertBlock();
-    BasicBlock *bbtrue = BasicBlock::Create(M->getContext(), "if.true"+std::to_string(numif), bbcurr->getParent());
-    BasicBlock *bbfalse = BasicBlock::Create(M->getContext(), "if.false"+std::to_string(numif), bbcurr->getParent());
-    BasicBlock *bbnew = BasicBlock::Create(M->getContext(), "if.after"+std::to_string(numif++), bbcurr->getParent());
-    Builder.CreateCondBr(E1, bbtrue, bbfalse);
-    
-    Builder.SetInsertPoint(bbtrue);
-    Node.getE2()->accept(*this);
-    Value *E2 = V;
-    Builder.CreateBr(bbnew);
-    BasicBlock *bbaftertrue = Builder.GetInsertBlock();
-
-    Builder.SetInsertPoint(bbfalse);
-    Node.getE3()->accept(*this);
-    Value *E3 = V;
-    Builder.CreateBr(bbnew);
-    BasicBlock *bbafterfalse = Builder.GetInsertBlock();
-
-    Builder.SetInsertPoint(bbnew);
-    PHINode* phi;
-    Type *phiType;
-    if (Node.getNodeType() == TypeBool) {
-      phiType = Int1Ty;
-    }
-    if (Node.getNodeType() == TypeInt) {
-      phiType = Int32Ty;
-    }
-    phi = Builder.CreatePHI(phiType, 2);
-
-    phi->addIncoming(E2, bbaftertrue);
-    phi->addIncoming(E3, bbafterfalse);
-
-    V = phi;
-    
-    return;
-  }
-
   virtual void visit(Begin& Node) override {
     auto exprs = Node.getExprs();
     auto lastexpr = Node.getLast();
+    Value *arrPtr = NULL;
 
-    for (auto expr : exprs) {
-      expr->accept(*this);
+    if (lastexpr == NULL) {
+      auto arrType = llvm::ArrayType::get(Int32Ty, exprs.size());
+      arrPtr = Builder.CreateAlloca(arrType, nullptr, "vec"+std::to_string(numvec++));
     }
 
-    lastexpr->accept(*this);
+    uint count = 0;
+    for (auto expr : exprs) {
+      expr->accept(*this);
+      if (lastexpr == NULL) {
+        Builder.CreateInsertValue(arrPtr, V, count++);
+      }
+    }
+
+    if (lastexpr) {
+      lastexpr->accept(*this);
+    } else {
+      V = arrPtr;
+    }
   }
 };
 }; // namespace

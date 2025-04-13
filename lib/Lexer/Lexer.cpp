@@ -91,6 +91,24 @@ void Lexer::next(Token &token) {
       formToken(token, End, TokenKind::kw_loop_while);
       return;
     }
+    if (Text == "vector") {
+      formToken(token, End, TokenKind::kw_vec_init);
+      return;
+    }
+    if (Text == "vector-length") {
+      formToken(token, End, TokenKind::kw_vec_len);
+      return;
+    }
+    if (Text == "vector-ref") {
+      formToken(token, End, TokenKind::kw_vec_ref);
+      return;
+    }
+    if (Text == "vector-set") {
+      if (*End == '!') {
+        formToken(token, ++End, TokenKind::kw_vec_set);
+        return;
+      }
+    }
     formToken(token, End, TokenKind::var);
     return;
   }
