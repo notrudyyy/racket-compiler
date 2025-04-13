@@ -54,11 +54,20 @@ public:
 
 private:
   NodeType Type;
+  Expr* vecPtr = NULL;
   inline bool matchType(NodeType Type) const { return Type & this->Type; }
   inline bool isValidType() const { return !matchType(~TypeUndefined); }
 
 public:
-  SemaInfo(NodeType Type) : Type(Type) {}
+  SemaInfo(NodeType Type) : Type(Type) {
+    assert(Type != TypeVec);
+  }
+
+  SemaInfo(NodeType Type, Expr* vecPtr) : Type(Type), vecPtr(vecPtr) {
+    assert(Type == TypeVec);
+  }
+
+  SemaInfo(SemaInfo *S) : Type(S->Type), vecPtr(S->vecPtr) {}
 
 
   bool ensureType(NodeType Type) {
@@ -83,6 +92,7 @@ public:
   inline bool isAmbiguousType() const { return std::popcount(static_cast<std::uint64_t>(this->Type)) != 1; }
 
   NodeType getType() const { return Type; }
+  Expr *getVecPtr() const { return vecPtr; }
 };
 
 class AST {

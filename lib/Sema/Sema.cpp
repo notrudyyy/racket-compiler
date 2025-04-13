@@ -153,9 +153,9 @@ public:
       equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
 
       int index;
-      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+      llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
 
-      SemaInfo::NodeType Ret = static_cast<Begin*>(Node.getE1())->getExprs()[index]->getNodeType();
+      SemaInfo* Ret = llvm::cast<Begin>(S1->getVecPtr())->getExprs()[index]->typeInfo;
 
       return new SemaInfo(Ret);
     }
@@ -170,8 +170,8 @@ public:
       equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
 
       int index;
-      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
-      SemaInfo::NodeType Check = static_cast<Begin*>(Node.getE1())->getExprs()[index]->getNodeType();
+      llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
+      SemaInfo::NodeType Check = llvm::cast<Begin>(S1->getVecPtr())->getExprs()[index]->getNodeType();
 
       SemaInfo *S3 = visitNode(Node.getE3());
       ensureOrRaise(S3, Check);
@@ -192,7 +192,7 @@ public:
       // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
       // be resolved when we return to the '+' AST node.
       Node.getE3()->typeInfo = S2;
-      return new SemaInfo(S2->getType());
+      return S2;
     }
 
     // Equal
@@ -260,13 +260,13 @@ public:
       SemaInfo *S = visitNode(Node.getValue());
       ifAmbigRaise(S);
       Context.push_back({Node.getName(), S});
-      return new SemaInfo(S->getType());
+      return new SemaInfo(S);
     }
 
     for (auto it = Context.rbegin(); it != Context.rend(); it++) {
       StringRef& temp = (*it).first;
       if (temp == Node.getName()) {
-        return new SemaInfo((*it).second->getType());
+        return new SemaInfo((*it).second);
       }
     }
 
@@ -280,7 +280,7 @@ public:
     }
 
     if (Node.getLast() == NULL) {
-      return new SemaInfo(TypeVec);
+      return new SemaInfo(TypeVec, &Node);
     }
 
     SemaInfo *S = visitNode(Node.getLast());

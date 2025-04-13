@@ -173,7 +173,7 @@ Expr *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new Prim(TokenKind::kw_vec_ref, Vec, Int, E);
+    return new Prim(TokenKind::kw_vec_set, Vec, Int, E);
   }
 
   if (Tok.is(TokenKind::log_and)) {

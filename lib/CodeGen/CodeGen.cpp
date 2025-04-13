@@ -13,6 +13,7 @@ class ToIRVisitor : public ASTVisitor<void> {
   Module *M;
   IRBuilder<> Builder;
   Type *VoidTy;
+  Type *Int64Ty;
   Type *Int32Ty;
   Type *Int1Ty;
   PointerType *PtrTy;
@@ -30,6 +31,7 @@ public:
 
   ToIRVisitor(Module *M) : M(M), Builder(M->getContext()) {
     VoidTy = Type::getVoidTy(M->getContext());
+    Int64Ty = Type::getInt64Ty(M->getContext());
     Int32Ty = Type::getInt32Ty(M->getContext());
     Int1Ty = Type::getInt1Ty(M->getContext());
     PtrTy = PointerType::getUnqual(M->getContext());
@@ -175,24 +177,57 @@ public:
       return;
     }
     if (Node.getOp() == tok::kw_vec_len) {
-      V = ConstantInt::get(Int32Ty, static_cast<Begin*>(Node.getE1())->getExprs().size(), true);
+      V = ConstantInt::get(Int32Ty, llvm::cast<Begin>(Node.getE1())->getExprs().size());
       return;
     }
     if (Node.getOp() == tok::kw_vec_ref) {
         Node.getE1()->accept(*this);
         Value *arrptr = V;
-        int index;
-        static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
-        V = Builder.CreateExtractValue(arrptr, index);
+        
+        uint index;
+        llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
+        
+        uint arrlen = llvm::cast<Begin>(Node.getE1()->typeInfo->getVecPtr())->getExprs().size();
+        assert(index < arrlen && index >= 0);
+
+        V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
+        V = Builder.CreateLoad(Int64Ty, V);
+        if (Node.getNodeType() == TypeBool) {
+          V = Builder.CreateIntCast(V, Int1Ty, false);
+        }
+        if (Node.getNodeType() == TypeVec) {
+          V = Builder.CreateIntToPtr(V, PtrTy);
+        }
+        if (Node.getNodeType() == TypeInt) {
+          V = Builder.CreateIntCast(V, Int32Ty, true);
+        }
         return;
     }
     if (Node.getOp() == tok::kw_vec_set) {
       Node.getE1()->accept(*this);
       Value *arrptr = V;
-      int index;
-      static_cast<Int*>(Node.getE2())->getValue().getAsInteger(10, index);
+      
+      uint index;
+      llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
+
+      uint arrlen = llvm::cast<Begin>(Node.getE1()->typeInfo->getVecPtr())->getExprs().size();
+      assert(index < arrlen && index >= 0);
+      
       Node.getE3()->accept(*this);
-      Builder.CreateInsertValue(arrptr, V, index);
+      
+      if (V->getType() == Int1Ty) {
+        V = Builder.CreateIntCast(V, Int64Ty, false);
+      }
+      if (V->getType() == PtrTy) {
+        V = Builder.CreatePtrToInt(V, Int64Ty);
+      }
+      if (V->getType() == Int32Ty) {
+        V = Builder.CreateIntCast(V, Int64Ty, true);
+      }
+      Value *val = V;
+      V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
+      Builder.CreateStore(val, V);
+      return;
     }
     if (Node.getOp() == tok::plus || Node.getOp() == tok::minus || Node.getOp() == tok::cmp_equal || Node.getOp() == tok::cmp_lt || Node.getOp() == tok::cmp_lte || Node.getOp() == tok::cmp_gt || Node.getOp() == tok::cmp_gte || Node.getOp() == tok::kw_let) {
       Node.getE1()->accept(*this);
@@ -214,7 +249,6 @@ public:
       } else if (Node.getOp() == tok::cmp_gte) {
         V = Builder.CreateICmpSGE(E1, E2);
       } else if (Node.getOp() == tok::kw_let) {
-        Builder.CreateFree(get<Value*>(nameMap.back()));
         nameMap.pop_back();
       }
       return;
@@ -256,10 +290,11 @@ public:
   virtual void visit(Begin& Node) override {
     auto exprs = Node.getExprs();
     auto lastexpr = Node.getLast();
+    llvm::ArrayType *arrType = NULL;
     Value *arrPtr = NULL;
 
     if (lastexpr == NULL) {
-      auto arrType = llvm::ArrayType::get(Int32Ty, exprs.size());
+      arrType = llvm::ArrayType::get(Int64Ty, exprs.size());
       arrPtr = Builder.CreateAlloca(arrType, nullptr, "vec"+std::to_string(numvec++));
     }
 
@@ -267,7 +302,16 @@ public:
     for (auto expr : exprs) {
       expr->accept(*this);
       if (lastexpr == NULL) {
-        Builder.CreateInsertValue(arrPtr, V, count++);
+        if (V->getType() == Int1Ty) {
+          V = Builder.CreateIntCast(V, Int64Ty, false);
+        }
+        if (V->getType() == PtrTy) {
+          V = Builder.CreatePtrToInt(V, Int64Ty);
+        }
+        if (V->getType() == Int32Ty) {
+          V = Builder.CreateIntCast(V, Int64Ty, true);
+        }
+        Builder.CreateStore(V, Builder.CreateGEP(arrType, arrPtr, {Int32Zero, ConstantInt::get(Int32Ty, count++)}));
       }
     }
 

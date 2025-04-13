@@ -92,22 +92,30 @@ void Lexer::next(Token &token) {
       return;
     }
     if (Text == "vector") {
+      const char *OldEnd = End;
+      if (*End == '-') {
+        ++End;
+        while (charinfo::isAlphanumeric_(*End))
+          ++End;
+        llvm::StringRef NewText(BufferPtr, End - BufferPtr);
+        if (NewText == "vector-length") {
+          formToken(token, End, TokenKind::kw_vec_len);
+          return;
+        }
+        if (NewText == "vector-ref") {
+          formToken(token, End, TokenKind::kw_vec_ref);
+          return;
+        }
+        if (NewText == "vector-set") {
+          if (*End == '!') {
+            formToken(token, ++End, TokenKind::kw_vec_set);
+            return;
+          }
+        }
+      }
+      End = OldEnd;
       formToken(token, End, TokenKind::kw_vec_init);
       return;
-    }
-    if (Text == "vector-length") {
-      formToken(token, End, TokenKind::kw_vec_len);
-      return;
-    }
-    if (Text == "vector-ref") {
-      formToken(token, End, TokenKind::kw_vec_ref);
-      return;
-    }
-    if (Text == "vector-set") {
-      if (*End == '!') {
-        formToken(token, ++End, TokenKind::kw_vec_set);
-        return;
-      }
     }
     formToken(token, End, TokenKind::var);
     return;
