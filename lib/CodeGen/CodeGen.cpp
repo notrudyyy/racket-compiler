@@ -71,10 +71,6 @@ public:
       Node.accept(*this);
       return;
     }
-    if (llvm::isa<If>(Node)) {
-      Node.accept(*this);
-      return;
-    }
     if (llvm::isa<Void>(Node)) {
       Node.accept(*this);
       return;

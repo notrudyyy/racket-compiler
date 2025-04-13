@@ -90,7 +90,7 @@ public:
   }
 
   virtual SemaInfo *visit(Expr &Node) override {
-    if (llvm::isa<Prim, Int, Var, Bool, If, Void, Begin>(Node)) {
+    if (llvm::isa<Prim, Int, Var, Bool, Void, Begin>(Node)) {
       return visitNode(Node);
     }
     raiseError(ErrorUnexpectedASTNode);

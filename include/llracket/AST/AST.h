@@ -16,7 +16,6 @@ class Prim;
 class Int;
 class Var;
 class Bool;
-class If;
 class Begin;
 class Void;
 
