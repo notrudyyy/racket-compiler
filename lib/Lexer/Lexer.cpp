@@ -133,7 +133,7 @@ void Lexer::next(Token &token) {
   }
 
   if (*BufferPtr == '<') {
-    const char*End = BufferPtr + 1;
+    const char *End = BufferPtr + 1;
     if (*End == '=') {
       formToken(token, ++End, TokenKind::cmp_lte);
       return;
@@ -143,7 +143,7 @@ void Lexer::next(Token &token) {
   }
 
   if (*BufferPtr == '>') {
-    const char*End = BufferPtr + 1;
+    const char *End = BufferPtr + 1;
     if (*End == '=') {
       formToken(token, ++End, TokenKind::cmp_gte);
       return;
