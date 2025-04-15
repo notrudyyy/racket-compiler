@@ -11,13 +11,11 @@
 class AST;
 class Program;
 typedef llvm::StringMap<std::any> ProgramInfo;
+template <typename Tag, typename T> class Literal;
 class Expr;
-class Prim;
-class Int;
+template <typename Tag, typename... Types> class Prim;
 class Var;
-class Bool;
-class Begin;
-class Void;
+class Vector;
 
 class SemaInfo;
 
@@ -26,14 +24,69 @@ class ASTVisitor {
 public:
   virtual ~ASTVisitor() {}
   virtual T visit(Program &) = 0;
-  virtual T visit(Expr &) = 0;
+  virtual T visit(Literal &) = 0;
   virtual T visit(Prim &) = 0;
-  virtual T visit(Int &) = 0;
   virtual T visit(Var &) = 0;
-  virtual T visit(Bool &) = 0;
-  virtual T visit(Begin &) = 0;
-  virtual T visit(Void &) = 0;
+  virtual T visit(Vector &) = 0;
 };
+
+template <const char* Name>
+struct StringTag {
+    static constexpr const char* value = Name;
+};
+
+template <typename Tag>
+struct LiteralTraits;
+
+template <typename Tag>
+struct PrimTraits;
+
+#define DEFINE_LITERAL_TRAITS(TAG, TYPE)                                                                    \
+    inline constexpr char LiteralName##TAG[] = "Literal" #TAG;                                              \
+    struct LiteralTag##TAG : StringTag<LiteralName##TAG> {};                                                \
+    template <>                                                                                             \
+    struct LiteralTraits<LiteralTag##TAG> { using OperandTypes = TYPE; };
+
+#define DEFINE_PRIM_TRAITS(ARITY, TAG, ...)                                                                 \
+    inline constexpr char Prim##ARITY##OpName##TAG[] = "Prim" #TAG;                                         \
+    struct Prim##ARITY##OpTag##TAG : StringTag<Prim##ARITY##OpName##TAG> {};                                \
+    template <>                                                                                             \
+    struct PrimTraits<Prim##ARITY##OpTag##TAG> { using OperandTypes = std::tuple<__VA_ARGS__>; };
+    
+
+DEFINE_LITERAL_TRAITS(Int, int)
+DEFINE_LITERAL_TRAITS(Bool, bool)
+DEFINE_LITERAL_TRAITS(Void, void)
+
+DEFINE_PRIM_TRAITS(Nullary, Read)
+
+DEFINE_PRIM_TRAITS(Unary, Set, Var*)
+DEFINE_PRIM_TRAITS(Unary, Minus, AST*)
+DEFINE_PRIM_TRAITS(Unary, LogNot, AST*)
+DEFINE_PRIM_TRAITS(Unary, VarRef, StringRef)
+DEFINE_PRIM_TRAITS(Unary, VecLen, Vector*)
+DEFINE_PRIM_TRAITS(Unary, VecInit, std::vector<AST*>)
+
+DEFINE_PRIM_TRAITS(Binary, Let, Var*, AST*)
+DEFINE_PRIM_TRAITS(Binary, Plus, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, CmpLT, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, CmpGT, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, Begin, std::vector<AST*>, AST*)
+DEFINE_PRIM_TRAITS(Binary, Equal, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, LogOr, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, Minus, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, While, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, CmpLTE, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
+DEFINE_PRIM_TRAITS(Binary, VarDef, StringRef, AST*)
+DEFINE_PRIM_TRAITS(Binary, VecRef, Vector*, Literal<LiteralTagInt, int>*)
+
+DEFINE_PRIM_TRAITS(Ternary, VecSet, Vector*, Literal<LiteralTagInt, int>*, AST*)
+DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)
+
+#undef DEFINE_LITERAL_TRAITS
+#undef DEFINE_PRIM_TRAITS
 
 class SemaInfo {
 public:
@@ -100,6 +153,10 @@ public:
   SemaInfo *typeInfo;
   std::string name;
   SemaInfo::NodeType getNodeType() const { return typeInfo->getType(); };
+  enum NodeKind {
+    NodeLiteral,
+  };
+  NodeKind nodekind;
   AST(const std::string &name) : name(name) {}
   virtual ~AST() {}
   virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) = 0;
@@ -125,145 +182,79 @@ public:
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
-class Expr : public AST {
-public:
-  enum ExprKind { ExprPrim, ExprInt, ExprVar, ExprBool, ExprBegin, ExprVoid};
-
+template <typename Tag, typename T>
+class Literal : public AST {
+    static_assert(is_valid_literal<T>::value, "Literal<T> is only allowed for int and bool");
 private:
-  const ExprKind Kind;
-
+    T Value;
+    Literal(T value)
+      : AST(Tag::value), Value(value)
+    {}
 public:
-  Expr(ExprKind Kind, const std::string exprname="Expr") : AST(exprname), Kind(Kind) {}
-
-  ExprKind getKind() const { return Kind; }
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-};
-
-class Var : public Expr {
-  StringRef Name;
-  Expr *Value = NULL;
-
-public:
-  Var(StringRef Name) : Var(Name, NULL) {};
-  Var(StringRef Name, Expr *Value) : Expr(ExprVar, "Var"), Name(Name), Value(Value) {};
+    T getValue() const { return Value; }
+    
+    virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
+        SemaInfo* S = V.visit(*this);
+        return S;
+    }
   
-  StringRef getName() const { return Name; };
-  Expr *getValue() const { return Value; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return true; }
+    virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
+  
+    template <typename FriendType>
+    friend Literal<Tag, FriendType> make_literal(FriendType value) {
+        static_assert(is_valid_literal<FriendType>::value, "Invalid Literal type");
+        return Literal<Tag, FriendType>(value);
+    }
 };
 
-class Prim : public Expr {
-  TokenKind Op;
-  Expr *E1 = NULL;
-  Expr *E2 = NULL;
-  Expr *E3 = NULL;
-
+template <typename Tag>
+class Literal<Tag, void> : public AST {
 public:
-  Prim(TokenKind Op) : Prim(Op, NULL, NULL, NULL) {};
-  Prim(TokenKind Op, Expr *E1) : Prim(Op, E1, NULL, NULL) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar) : Prim(Op, new Var(VarName, EVar), NULL, NULL) {};
-  Prim(TokenKind Op, StringRef VarName, Expr *EVar, Expr *EBody) : Prim(Op, new Var(VarName, EVar), EBody, NULL) {};
-  Prim(TokenKind Op, Expr *E1, Expr *E2) : Prim(Op, E1, E2, NULL) {};
-  Prim(TokenKind Op, Expr *E1, Expr *E2, Expr* E3)
-      : Expr(ExprPrim, "Prim"), Op(Op), E1(E1), E2(E2), E3(E3) {
-        switch (Op)
-        {
-        case TokenKind::kw_let:
-          name.append("-Let");
-          break;
-        default:
-          break;
-        }
-      };
-
-  TokenKind getOp() const { return Op; };
-  Expr *getE1() const { return E1; };
-  Expr *getE2() const { return E2; };
-  Expr *getE3() const { return E3; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return E->getKind() == ExprPrim; }
+    template <typename CheckType>
+    struct is_valid_type : std::false_type {};
+    
+private:
+    Literal() : AST(VoidLiteralTag::value) {}
+public:
+    void getValue() const { assert(false && "getValue() should not be called on Literal<void>"); }
+  
+    virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
+        SemaInfo* S = V.visit(*this);
+        return S;
+    }
+  
+    virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
+  
+    friend Literal<Tag, void> make_literal() {
+        return Literal<Tag, void>();
+    }
 };
-
-class Int : public Expr {
-  StringRef Value;
-
+  
+template <typename Tag, typename... Types>
+class Prim : public AST {
+    static_assert(is_valid_prim_params<Types...>::value,
+                  "Prim<Types...> instantiated with invalid type combination.");
+private:
+    TokenKind Op;
+    std::tuple<Types...> params;
+    Prim(TokenKind op, Types... args)
+      : AST(Tag::value), Op(op), params(std::make_tuple(args...))
+    {}
 public:
-  Int(StringRef Value) : Expr(ExprInt, "Int"), Value(Value) {};
-  StringRef getValue() const { return Value; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+    template <typename... T>
+    struct is_valid_prim_type : std::false_type {};
+  
+    template <std::size_t N>
+    auto getParam() const {
+        return std::get<N>(params);
+    }
 
-  static bool classof(const Expr *E) { return true; }
-};
-
-class Bool : public Expr {
-  bool Value;
-
-public:
-  Bool(StringRef Value) : Expr(ExprInt, "Bool"), Value(Value == "#t") {};
-  bool getValue() const { return Value; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return true; }
-};
-
-class Begin : public Expr {
-  std::vector<Expr*> exprs;
-  Expr *last;
-
-public:
-  Begin(std::vector<Expr*> exprs, Expr *last) : Expr(ExprBegin, "Begin"), exprs(exprs), last(last) {};
-
-  std::vector<Expr*> getExprs() const { return exprs; };
-  Expr* getLast() const { return last; };
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return E->getKind() == ExprBegin; }
-};
-
-class Void : public Expr {
-public:
-  Void() : Expr(ExprVoid, "Void") {};
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
-  }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
-
-  static bool classof(const Expr *E) { return true; }
+    template <typename TagParam = Tag, typename... FriendTypes>
+    friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
+        static_assert(Prim<TagParam, FriendTypes...>::template is_valid_prim_type<FriendTypes...>::value,
+                      "Invalid Prim type combination");
+        return Prim<TagParam, FriendTypes...>(op, args...);
+    }
 };
 
 #endif

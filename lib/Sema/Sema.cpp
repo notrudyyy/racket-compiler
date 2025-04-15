@@ -119,7 +119,7 @@ public:
       return new SemaInfo(TypeInt | TypeBool);
     }
 
-    // Minus, Logical Not, Set
+    // Minus, Logical Not, Set, VecLen
     if (PrimNode.getE1() && !PrimNode.getE2()) {
       SemaInfo::NodeType expectedType = TypeUndefined;
       SemaInfo::NodeType returnType = TypeUndefined;

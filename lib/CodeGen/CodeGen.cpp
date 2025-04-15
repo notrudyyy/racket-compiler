@@ -177,7 +177,9 @@ public:
       return;
     }
     if (Node.getOp() == tok::kw_vec_len) {
-      V = ConstantInt::get(Int32Ty, llvm::cast<Begin>(Node.getE1())->getExprs().size());
+      Node.getE1()->accept(*this);
+      Value *arrptr = V;
+      V = ConstantInt::get(Int32Ty, llvm::cast<ArrayType>(V)->getNumElements());
       return;
     }
     if (Node.getOp() == tok::kw_vec_ref) {
