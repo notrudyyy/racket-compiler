@@ -41,6 +41,12 @@ struct LiteralTraits;
 template <typename Tag>
 struct PrimTraits;
 
+template <typename Tuple1, typename Tuple2> struct is_same_tuple : std::false_type {};
+
+template <typename... T1s, typename... T2s>
+struct is_same_tuple<std::tuple<T1s...>, std::tuple<T2s...>>
+  : std::bool_constant<(std::is_same_v<T1s, T2s> && ...)> {};
+
 #define DEFINE_LITERAL_TRAITS(TAG, TYPE)                                                                    \
     inline constexpr char LiteralName##TAG[] = "Literal" #TAG;                                              \
     struct LiteralTag##TAG : StringTag<LiteralName##TAG> {};                                                \
@@ -184,27 +190,30 @@ public:
 
 template <typename Tag, typename T>
 class Literal : public AST {
-    static_assert(is_valid_literal<T>::value, "Literal<T> is only allowed for int and bool");
+  using ExpectedType = LiteralTraits<Tag>::OperandTypes;
+  using PassedType = std::tuple<T>;
+
+  static_assert(is_same_tuple<ExpectedType, PassedType>, "Literal<T> is only allowed for int and bool");
+
 private:
-    T Value;
-    Literal(T value)
-      : AST(Tag::value), Value(value)
-    {}
+  T Value;
+  Literal(T value) : AST(Tag::value), Value(value) {}
+
 public:
-    T getValue() const { return Value; }
-    
-    virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
-        SemaInfo* S = V.visit(*this);
-        return S;
-    }
-  
-    virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
-  
-    template <typename FriendType>
-    friend Literal<Tag, FriendType> make_literal(FriendType value) {
-        static_assert(is_valid_literal<FriendType>::value, "Invalid Literal type");
-        return Literal<Tag, FriendType>(value);
-    }
+  T getValue() const { return Value; }
+
+  virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
+    SemaInfo* S = V.visit(*this);
+    return S;
+  }
+
+  virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
+
+  template <typename FriendType>
+  friend Literal<Tag, FriendType> make_literal(FriendType value) {
+    static_assert(is_valid_literal<FriendType>::value, "Invalid Literal type");
+    return Literal<Tag, FriendType>(value);
+  }
 };
 
 template <typename Tag>
@@ -232,29 +241,30 @@ public:
   
 template <typename Tag, typename... Types>
 class Prim : public AST {
-    static_assert(is_valid_prim_params<Types...>::value,
-                  "Prim<Types...> instantiated with invalid type combination.");
-private:
-    TokenKind Op;
-    std::tuple<Types...> params;
-    Prim(TokenKind op, Types... args)
-      : AST(Tag::value), Op(op), params(std::make_tuple(args...))
-    {}
-public:
-    template <typename... T>
-    struct is_valid_prim_type : std::false_type {};
-  
-    template <std::size_t N>
-    auto getParam() const {
-        return std::get<N>(params);
-    }
+  using ExpectedTypes = typename PrimTraits<Tag>::OperandTypes;
+  using PassedTypes = std::tuple<Types...>;
 
-    template <typename TagParam = Tag, typename... FriendTypes>
-    friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
-        static_assert(Prim<TagParam, FriendTypes...>::template is_valid_prim_type<FriendTypes...>::value,
-                      "Invalid Prim type combination");
-        return Prim<TagParam, FriendTypes...>(op, args...);
-    }
+  static_assert(is_same_tuple<ExpectedTypes, PassedTypes>, "Prim<Types...> instantiated with invalid type combination.");
+
+private:
+  TokenKind Op;
+  std::tuple<Types...> params;
+  Prim(TokenKind op, Types... args) : AST(Tag::value), Op(op), params(std::make_tuple(args...)) {}
+
+public:
+  template <typename... T>
+  struct is_valid_prim_type : std::false_type {};
+
+  template <std::size_t N>
+  auto getParam() const {
+    return std::get<N>(params);
+  }
+
+  template <typename TagParam = Tag, typename... FriendTypes>
+  friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
+    static_assert(Prim<TagParam, FriendTypes...>::template is_valid_prim_type<FriendTypes...>::value, "Invalid Prim type combination");
+    return Prim<TagParam, FriendTypes...>(op, args...);
+  }
 };
 
 #endif
