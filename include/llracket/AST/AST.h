@@ -8,6 +8,10 @@
 #include <llvm/ADT/StringRef.h>
 #include <vector>
 #include <map>
+#include <tuple>
+#include <cassert>
+#include <cstdint>
+#include <type_traits>
 
 class AST;
 class Program;
@@ -16,18 +20,42 @@ template <typename Tag, typename T> class Literal;
 template <typename Tag, typename... Types> class Prim;
 class Var;
 class Vector;
-
 class NodeType;
 
-template <typename T>
-class ASTVisitor {
+template <typename Derived, typename RetType = NodeType*>
+class ASTVisitorCRTP {
 public:
-  virtual ~ASTVisitor() {}
-  virtual T visit(Program &) = 0;
-  virtual T visit(Literal &) = 0;
-  virtual T visit(Prim &) = 0;
-  virtual T visit(Var &) = 0;
-  virtual T visit(Vector &) = 0;
+  RetType visit(Program &node) {
+    return static_cast<Derived*>(this)->visitProgram(node);
+  }
+  RetType visit(Var &node) {
+    return static_cast<Derived*>(this)->visitVar(node);
+  }
+  RetType visit(Vector &node) {
+    return static_cast<Derived*>(this)->visitVector(node);
+  }
+
+  template <typename Tag, typename T>
+  RetType visit(Literal<Tag, T> &node) {
+    return static_cast<Derived*>(this)->visitLiteral(node);
+  }
+  template <typename Tag, typename... Types>
+  RetType visit(Prim<Tag, Types...> &node) {
+    return static_cast<Derived*>(this)->visitPrim(node);
+  }
+};
+
+class AST {
+public:
+  NodeType *typeInfo;
+  std::string name;
+  AST(const std::string &name) : name(name), typeInfo(nullptr) {}
+  virtual ~AST() {}
+
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    return v.visit(*this);
+  }
 };
 
 template <const char* Name>
@@ -75,7 +103,7 @@ DEFINE_PRIM_TRAITS(Nullary, Read)
 DEFINE_PRIM_TRAITS(Unary, Set, Var*)
 DEFINE_PRIM_TRAITS(Unary, Minus, AST*)
 DEFINE_PRIM_TRAITS(Unary, LogNot, AST*)
-DEFINE_PRIM_TRAITS(Unary, VarRef, StringRef)
+DEFINE_PRIM_TRAITS(Unary, VarRef, llvm::StringRef)
 DEFINE_PRIM_TRAITS(Unary, VecLen, LITERAL_TYPEDEF(Vector))
 DEFINE_PRIM_TRAITS(Unary, VecInit, std::vector<AST*>)
 
@@ -91,7 +119,7 @@ DEFINE_PRIM_TRAITS(Binary, While, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpLTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
-DEFINE_PRIM_TRAITS(Binary, VarDef, StringRef, AST*)
+DEFINE_PRIM_TRAITS(Binary, VarDef, llvm::StringRef, AST*)
 DEFINE_PRIM_TRAITS(Binary, VecRef, LITERAL_TYPEDEF(Vector), LITERAL_TYPEDEF(Int))
 
 DEFINE_PRIM_TRAITS(Ternary, VecSet, LITERAL_TYPEDEF(Vector), LITERAL_TYPEDEF(Int), AST*)
@@ -248,15 +276,6 @@ public:
   }
 };
 
-class AST {
-public:
-  NodeType *typeInfo;
-  std::string name;
-  AST(const std::string &name) : name(name) {}
-  virtual ~AST() {}
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) = 0;
-  virtual void accept(ASTVisitor<void> &V) = 0;
-};
 
 class Program : public AST {
   AST *E;
@@ -269,20 +288,19 @@ public:
   AST *getExpr() const { return E; };
   ProgramInfo getInfo() const { return Info; };
 
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
 template <typename Tag, typename T>
 class Literal : public AST {
-  using ExpectedType = LiteralTraits<Tag>::OperandType;
+  using ExpectedType = typename LiteralTraits<Tag>::OperandType;
   using PassedType = std::tuple<T>;
-
-  static_assert(is_same_tuple<ExpectedType, PassedType>, "Literal<T> is only allowed for int and bool");
+  static_assert(is_same_tuple<ExpectedType, PassedType>::value, "Literal<T> is only allowed for int and bool");
 
 private:
   T Value;
@@ -291,121 +309,100 @@ private:
 public:
   T getValue() const { return Value; }
 
-  virtual NodeType* accept(ASTVisitor<NodeType*>& V) override {
-    NodeType *nt = V.visit(*this);
-    return nt;
-  }
-
-  virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
-
-  template <typename FriendType>
-  static friend Literal<Tag, FriendType> make_literal(FriendType value) {
-    static_assert(is_valid_literal<FriendType>::value, "Invalid Literal type");
-    return Literal<Tag, FriendType>(value);
-  }
-
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+
+  template <typename FriendType>
+  static friend Literal<Tag, FriendType> make_literal(FriendType value) {
+    static_assert(std::is_same_v<FriendType, T>, "Invalid Literal type");
+    return Literal<Tag, FriendType>(value);
+  }
 };
 
 template <typename Tag>
 class Literal<Tag, void> : public AST {
 private:
-  Literal() : AST(VoidLiteralTag::value) {}
+  Literal() : AST("VoidLiteral") {}
 public:
   void getValue() const { assert(false && "getValue() should not be called on Literal<void>"); }
 
-  virtual NodeType* accept(ASTVisitor<NodeType*>& V) override {
-      NodeType *nt = V.visit(*this);
-      return nt;
-  }
-
-  virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
-
-  static friend Literal<Tag, void> make_literal() {
-      return Literal<Tag, void>();
-  }
-
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+
+  static friend Literal<Tag, void> make_literal() {
+    return Literal<Tag, void>();
+  }
 };
-  
+
 template <typename Tag, typename... Types>
 class Prim : public AST {
   using ExpectedTypes = typename PrimTraits<Tag>::OperandTypes;
   using PassedTypes = std::tuple<Types...>;
-
-  static_assert(is_same_tuple<ExpectedTypes, PassedTypes>, "Prim<Types...> instantiated with invalid type combination.");
+  static_assert(is_same_tuple<ExpectedTypes, PassedTypes>::value, "Prim<Types...> instantiated with invalid type combination");
 
 private:
   TokenKind Op;
   std::tuple<Types...> params;
   Prim(TokenKind op, Types... args) : AST(Tag::value), Op(op), params(std::make_tuple(args...)) {}
-
 public:
-  template <typename... T>
-  struct is_valid_prim_type : std::false_type {};
-
   template <std::size_t N>
   auto getParam() const {
     return std::get<N>(params);
   }
 
-  template <typename TagParam = Tag, typename... FriendTypes>
-  static friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
-    static_assert(Prim<TagParam, FriendTypes...>::template is_valid_prim_type<FriendTypes...>::value, "Invalid Prim type combination");
-    return Prim<TagParam, FriendTypes...>(op, args...);
-  }
-
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
+
+  template <typename TagParam = Tag, typename... FriendTypes>
+  static friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
+    return Prim<TagParam, FriendTypes...>(op, args...);
+  }
 };
 
 class Var : public AST {
-  StringRef name;
+  llvm::StringRef name;
   AST *data;
 
 public:
-  Var(StringRef Name) : Var(Name, NULL) {};
-  Var(StringRef Name, AST* Data) : AST("Var"), name(Name), data(Data) {};
+  Var(llvm::StringRef Name) : Var(Name, nullptr) {}
+  Var(llvm::StringRef Name, AST* Data) : AST("Var"), name(Name), data(Data) {}
 
-  StringRef getName() const { return name; };
-  AST *getData() const { return data; };
+  llvm::StringRef getName() const { return name; }
+  AST *getData() const { return data; }
 
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
 class Vector : public AST {
   std::vector<AST*> data;
-
 public:
-  Vector(std::vector<AST*> Data) : AST("Vector"), data(Data) {};
+  Vector(std::vector<AST*> Data) : AST("Vector"), data(Data) {}
 
-  std::vector<AST*> getData() const { return data; };
+  std::vector<AST*> getData() const { return data; }
 
-  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
-    NodeType *nt = V.visit(*this);
+  template<typename Visitor>
+  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
+    NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
   }
-  virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
 
 #endif
