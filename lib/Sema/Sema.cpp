@@ -76,12 +76,10 @@ public:
     
     if (auto n = llvm::dyn_cast<PrimNullaryRead>(node)) { S = n->accept(*this); }
 
-    if (auto n = llvm::dyn_cast<PrimUnarySet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryMinus>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryLogNot>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { S = n->accept(*this); }
-    if (auto n = llvm::dyn_cast<PrimUnaryVecInit>(node)) { S = n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { S = n->accept(*this); }
@@ -100,6 +98,10 @@ public:
     
     if (auto n = llvm::dyn_cast<PrimTernaryVecSet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimTernaryIf>(node)) { S = n->accept(*this); }
+
+    if (S == nullptr) {
+      raiseError(ErrorUnexpectedASTNode);
+    }
     
     callstack.pop_back();
     return S;
@@ -132,11 +134,7 @@ public:
     }
   }
 
-  virtual NodeType *visit(Program &node) {
-  }
-
-  virtual NodeType *visit(Var &node) {
-  }
+  virtual NodeType *visit(Program &node) { return visitNode(node.getExpr()); }
 
   virtual NodeType *visit(LiteralInt &node) { return new NodeType(TypeBool); }
   virtual NodeType *visit(LiteralBool &node) { return new NodeType(TypeInt); }

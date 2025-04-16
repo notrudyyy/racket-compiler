@@ -14,7 +14,7 @@ AST *Parser::parse() {
   return Res;
 }
 
-Expr *Parser::parseExpr() {
+AST *Parser::parseExpr() {
   auto ErrorHandler = [this]() {
     Diags.report(Tok.getLocation(), diag::err_unexpected_token, Tok.getText());
     skipUntil(tok::r_paren);
@@ -22,27 +22,29 @@ Expr *Parser::parseExpr() {
   };
 
   if (Tok.is(TokenKind::integer_literal)) {
-    Int *Ret = new Int(Tok.getText());
+    int val;
+    Tok.getText().getAsInteger(10, val);
+    auto ret = new LiteralInt(val);
     advance();
-    return Ret;
+    return ret;
   }
 
   if (Tok.is(TokenKind::boolean_literal)) {
-    Bool *Ret = new Bool(Tok.getText());
+    auto ret = new LiteralBool(Tok.getText() == "#t" ? true : false);
     advance();
-    return Ret;
+    return ret;
   }
 
   if (Tok.is(TokenKind::kw_type_void)) {
-    Void *Ret = new Void();
+    auto ret = new LiteralVoid();
     advance();
-    return Ret;
+    return ret;
   }
 
   if (Tok.is(TokenKind::var)) {
-    Var *Ret = new Var(Tok.getText());
+    auto ret = new PrimUnaryVarRef(Tok.getText());
     advance();
-    return Ret;
+    return ret;
   }
 
   if (!consume(TokenKind::l_paren))
@@ -56,36 +58,36 @@ Expr *Parser::parseExpr() {
     if (!expect(TokenKind::var))
       return ErrorHandler();
     
-    StringRef VarName = Tok.getText();
+    StringRef name = Tok.getText();
     advance();
 
-    Expr *EVar = parseExpr();
+    auto data = parseExpr();
     if (!consume(TokenKind::r_sqparen) || !consume(TokenKind::r_paren))
       return ErrorHandler();
-    Expr *EBody = parseExpr();
+    auto body = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(TokenKind::kw_let, VarName, EVar, EBody);
+    return new PrimBinaryLet(new PrimBinaryVarDef(name, data), body);
   }
 
   if (Tok.is(TokenKind::kw_set)) {
     advance();
     
-    StringRef VarName = Tok.getText();
+    auto name = parseExpr();
     advance();
 
-    Expr *EVar = parseExpr();
+    auto data = parseExpr();
 
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new Prim(TokenKind::kw_set, VarName, EVar);
+    return new PrimBinarySet(llvm::dyn_cast<PrimUnaryVarRef>(name), data);
   }
 
   if (Tok.is(TokenKind::kw_begin)) {
     advance();
 
-    std::vector<Expr*> exprs;
+    std::vector<AST*> exprs;
     while (Tok.getKind() != TokenKind::r_paren) {
       exprs.push_back(parseExpr());
     }
@@ -96,40 +98,40 @@ Expr *Parser::parseExpr() {
     if (exprs.size() == 0)
       return ErrorHandler();
     
-    Expr *last = exprs.back();
+    auto last = exprs.back();
     exprs.pop_back();
-    return new Begin(exprs, last);
+    return new PrimBinaryBegin(exprs, last);
   }
 
   if (Tok.is(TokenKind::kw_loop_while)) {
     advance();
     
-    Expr *cond = parseExpr();
-    Expr *body = parseExpr();
+    auto cond = parseExpr();
+    auto body = parseExpr();
     
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new Prim(TokenKind::kw_loop_while, cond, body);
+    return new PrimBinaryWhile(cond, body);
   }
 
   if (Tok.is(TokenKind::kw_cond_if)) {
     advance();
 
-    Expr *E1 = parseExpr();
-    Expr *E2 = parseExpr();
-    Expr *E3 = parseExpr();
+    auto cond = parseExpr();
+    auto br1 = parseExpr();
+    auto br2 = parseExpr();
 
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new Prim(TokenKind::kw_cond_if, E1, E2, E3);
+    return new PrimTernaryIf(cond, br1, br2);
   }
 
   if (Tok.is(TokenKind::kw_vec_init)) {
     advance();
 
-    std::vector<Expr*> exprs;
+    std::vector<AST*> exprs;
     while (Tok.getKind() != TokenKind::r_paren) {
       exprs.push_back(parseExpr());
     }
@@ -137,108 +139,175 @@ Expr *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new Begin(exprs, NULL);
+    return new LiteralVector(exprs);
   }
 
   if (Tok.is(TokenKind::kw_vec_len)) {
     advance();
 
-    Expr *Vec = parseExpr();
+    auto vec = parseExpr();
 
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new Prim(TokenKind::kw_vec_len, Vec);
+    return new PrimUnaryVecLen(vec);
   }
 
   if (Tok.is(TokenKind::kw_vec_ref)) {
     advance();
 
-    Expr *Vec = parseExpr();
-    Expr *Int = parseExpr();
+    auto vec = parseExpr();
+    auto idx = parseExpr();
 
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new Prim(TokenKind::kw_vec_ref, Vec, Int);
+    return new PrimBinaryVecRef(vec, llvm::dyn_cast<LiteralInt>(idx));
   }
 
   if (Tok.is(TokenKind::kw_vec_set)) {
     advance();
 
-    Expr *Vec = parseExpr();
-    Expr *Int = parseExpr();
-    Expr *E = parseExpr();
+    auto vec = parseExpr();
+    auto idx = parseExpr();
+    auto data = parseExpr();
 
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-    return new Prim(TokenKind::kw_vec_set, Vec, Int, E);
+    return new PrimTernaryVecSet(vec, llvm::dyn_cast<LiteralInt>(idx), data);
   }
 
   if (Tok.is(TokenKind::log_and)) {
     advance();
     
-    Expr *E1 = parseExpr();
-    Expr *E2 = parseExpr();
+    auto a = parseExpr();
+    auto b = parseExpr();
     
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new Prim(TokenKind::kw_cond_if, E1, new Prim(TokenKind::kw_cond_if, E2, new Bool("#t"), new Bool("#f")), new Bool("#f"));
+    return new PrimTernaryIf(a, new PrimTernaryIf(b, new LiteralBool(true), new LiteralBool(false)), new LiteralBool(false));
   }
 
   if (Tok.is(TokenKind::log_or)) {
     advance();
     
-    Expr *E1 = parseExpr();
-    Expr *E2 = parseExpr();
+    auto a = parseExpr();
+    auto b = parseExpr();
     
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-    return new Prim(TokenKind::kw_cond_if, E1, new Bool("#t"), new Prim(TokenKind::kw_cond_if, E2, new Bool("#t"), new Bool("#f")));
+    return new PrimTernaryIf(a, new LiteralBool(true), new PrimTernaryIf(b, new LiteralBool(true), new LiteralBool(false)));
   }
 
-  if (Tok.isOneOf(TokenKind::plus, TokenKind::cmp_equal, TokenKind::cmp_lt, TokenKind::cmp_lte, TokenKind::cmp_gt,TokenKind::cmp_gte)) {
-    auto kind = Tok.getKind();
+  if (Tok.is(TokenKind::plus)) {
     advance();
-    Expr *E1 = parseExpr();
-    Expr *E2 = parseExpr();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(kind, E1, E2);
+    
+    return new PrimBinaryPlus(a, b);
+  }
+
+  if (Tok.is(TokenKind::cmp_equal)) {
+    advance();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new PrimBinaryEqual(a, b);
+  }
+
+  if (Tok.is(TokenKind::cmp_lt)) {
+    advance();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new PrimBinaryCmpLT(a, b);
+  }
+
+  if (Tok.is(TokenKind::cmp_gt)) {
+    advance();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new PrimBinaryCmpGT(a, b);
+  }
+
+  if (Tok.is(TokenKind::cmp_lte)) {
+    advance();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new PrimBinaryCmpLTE(a, b);
+  }
+
+  if (Tok.is(TokenKind::cmp_gte)) {
+    advance();
+
+    auto a = parseExpr();
+    auto b = parseExpr();
+    
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    
+    return new PrimBinaryCmpGTE(a, b);
   }
 
   if (Tok.is(TokenKind::log_not)) {
     advance();
-    Expr *E1 = parseExpr();
+    
+    auto a = parseExpr();
+    
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(TokenKind::log_not, E1);
+    
+      return new PrimUnaryLogNot(a);
   }
 
   if (Tok.is(TokenKind::read)) {
     advance();
+
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(TokenKind::read);
+
+      return new PrimNullaryRead();
   }
 
   if (Tok.is(TokenKind::minus)) {
     advance();
 
-    Expr *E1 = parseExpr();
+    auto a = parseExpr();
 
     if (Tok.is(TokenKind::r_paren)) {
       advance();
-      return new Prim(TokenKind::minus, E1);
+      return new PrimUnaryMinus(a);
     }
 
-    Expr *E2 = parseExpr();
+    auto b = parseExpr();
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
-    return new Prim(TokenKind::minus, E1, E2);
+    return new PrimBinaryMinus(a, b);
   }
 
   return ErrorHandler();

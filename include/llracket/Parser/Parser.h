@@ -44,7 +44,7 @@ class Parser {
     return true;
   }
 
-  Expr *parseExpr();
+  AST *parseExpr();
 
 public:
   Parser(Lexer &Lex, DiagnosticsEngine &Diags) : Lex(Lex), Diags(Diags) {

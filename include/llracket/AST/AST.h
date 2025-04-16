@@ -18,8 +18,6 @@ class Program;
 typedef llvm::StringMap<std::any> ProgramInfo;
 template <typename Tag, typename T> class Literal;
 template <typename Tag, typename... Types> class Prim;
-class Var;
-class Vector;
 class NodeType;
 
 template <typename Derived, typename RetType = NodeType*>
@@ -317,9 +315,9 @@ class Literal : public AST {
 
 private:
   T Value;
-  Literal(T value) : AST(Tag::value), Value(value) {}
-
+  
 public:
+  Literal(T value) : AST(Tag::value), Value(value) {}
   T getValue() const { return Value; }
 
   template<typename Visitor>
@@ -328,19 +326,13 @@ public:
     this->typeInfo = nt;
     return nt;
   }
-
-  template <typename FriendType>
-  static friend Literal<Tag, FriendType> make_literal(FriendType value) {
-    static_assert(std::is_same_v<FriendType, T>, "Invalid Literal type");
-    return Literal<Tag, FriendType>(value);
-  }
 };
 
 template <typename Tag>
 class Literal<Tag, void> : public AST {
 private:
-  Literal() : AST("VoidLiteral") {}
 public:
+  Literal() : AST("VoidLiteral") {}
   void getValue() const { assert(false && "getValue() should not be called on Literal<void>"); }
 
   template<typename Visitor>
@@ -348,10 +340,6 @@ public:
     NodeType *nt = v.visit(*this);
     this->typeInfo = nt;
     return nt;
-  }
-
-  static friend Literal<Tag, void> make_literal() {
-    return Literal<Tag, void>();
   }
 };
 
@@ -362,38 +350,13 @@ class Prim : public AST {
   static_assert(is_same_tuple<ExpectedTypes, PassedTypes>::value, "Prim<Types...> instantiated with invalid type combination");
 
 private:
-  TokenKind Op;
   std::tuple<Types...> params;
-  Prim(TokenKind op, Types... args) : AST(Tag::value), Op(op), params(std::make_tuple(args...)) {}
 public:
+  Prim(Types... args) : AST(Tag::value), params(std::make_tuple(args...)) {}
   template <std::size_t N>
   auto getParam() const {
     return std::get<N>(params);
   }
-
-  template<typename Visitor>
-  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
-  }
-
-  template <typename TagParam = Tag, typename... FriendTypes>
-  static friend Prim<TagParam, FriendTypes...> make_prim(TokenKind op, FriendTypes... args) {
-    return Prim<TagParam, FriendTypes...>(op, args...);
-  }
-};
-
-class Var : public AST {
-  llvm::StringRef name;
-  AST *data;
-
-public:
-  Var(llvm::StringRef Name) : Var(Name, nullptr) {}
-  Var(llvm::StringRef Name, AST* Data) : AST("Var"), name(Name), data(Data) {}
-
-  llvm::StringRef getName() const { return name; }
-  AST *getData() const { return data; }
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
