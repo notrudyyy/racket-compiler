@@ -66,7 +66,7 @@ public:
 
   NodeType *visitNode(AST *node) {
     callstack.push_back(node->name);
-    NodeType *S;
+    NodeType *S = nullptr;
     if (auto n = llvm::dyn_cast<Program>(node)) { S = n->accept(*this); }
 
     if (auto n = llvm::dyn_cast<LiteralInt>(node)) { S = n->accept(*this); }
@@ -146,6 +146,7 @@ public:
     
     for (std::size_t i = 0; i < children.size(); i++) {
       nt->setVecChildType(i, visitNode(children[i]));
+      ensureOrRaise(nt->getVecChildType(i), ~TypeVoid);
     }
 
     return nt;

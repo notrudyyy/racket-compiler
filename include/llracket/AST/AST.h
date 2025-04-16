@@ -26,12 +26,6 @@ public:
   RetType visit(Program &node) {
     return static_cast<Derived*>(this)->visitProgram(node);
   }
-  RetType visit(Var &node) {
-    return static_cast<Derived*>(this)->visitVar(node);
-  }
-  RetType visit(Vector &node) {
-    return static_cast<Derived*>(this)->visitVector(node);
-  }
 
   template <typename Tag, typename T>
   RetType visit(Literal<Tag, T> &node) {
