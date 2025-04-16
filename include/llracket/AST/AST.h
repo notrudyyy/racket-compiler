@@ -17,7 +17,7 @@ template <typename Tag, typename... Types> class Prim;
 class Var;
 class Vector;
 
-class SemaInfo;
+class NodeType;
 
 template <typename T>
 class ASTVisitor {
@@ -103,14 +103,14 @@ DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)
 
 class NodeType {
 private:
-  using TypeOpFunction = bool (*)(NodeType&, NodeType&);
+  using TypeOpFunction = bool (*)(NodeType*, NodeType*);
 
   /* These functions get swapped when the type changes. */
-  TypeOpFunction swapabbleMatch = +[](NodeType &a, NodeType &b){
+  TypeOpFunction swapabbleMatch = +[](NodeType *a, NodeType *b){
     assert(false && "This shouldn't have been reached.");
     return false;
   };
-  TypeOpFunction swapabbleEnsure = +[](NodeType &a, NodeType &b){
+  TypeOpFunction swapabbleEnsure = +[](NodeType *a, NodeType *b){
     assert(false && "This shouldn't have been reached.");
     return false;
   };
@@ -138,30 +138,30 @@ public:
     return std::popcount(static_cast<std::uint64_t>(type)) != 1; 
   }
 
-  inline static bool isAmbiguous(NodeType &nt) {
-    return isAmbiguous(nt.type); 
+  inline static bool isAmbiguous(NodeType *nt) {
+    return isAmbiguous(nt->type); 
   }
 
   /* Allowed Type Operations*/
   enum TypeOp { OpMatch, OpEnsure, TypeOpSize };
 
-  bool match(NodeType& nt) { return this->swapabbleMatch(*this, nt); };
-  bool ensure(NodeType& nt) { return this->swapabbleEnsure(*this, nt); };
+  bool match(NodeType *nt) { return this->swapabbleMatch(this, nt); };
+  bool ensure(NodeType *nt) { return this->swapabbleEnsure(this, nt); };
 private:
   void setType(TypeFlags Type);
   
   /* The type of the node. */
   TypeFlags type;
 
-  static inline bool OpMatchDefault(NodeType &a, NodeType &b) {
-    return a.type & b.type;
+  static inline bool OpMatchDefault(NodeType *a, NodeType *b) {
+    return a->type & b->type;
   }
 
-  static bool OpEnsureDefault(NodeType &a, NodeType &b) {
-    if (!a.match(b)) {
+  static bool OpEnsureDefault(NodeType *a, NodeType *b) {
+    if (!a->match(b)) {
       return false;
     }
-    a.setType(a.type & b.type);
+    a->setType(a->type & b->type);
     return true;
   }
 
@@ -171,8 +171,8 @@ private:
   /* Lookup table to swap class methods when type changes. */
   static constexpr TypeOpFunction funcTable[TypeFlagsSize][TypeOpSize] = {
     /* TypeUndefined */ {
-      /* OpMatch */ +[](NodeType &a, NodeType &b){ return false; },
-      /* OpEnsure */ +[](NodeType &a, NodeType &b){ return false; },
+      /* OpMatch */ +[](NodeType *a, NodeType *b){ return false; },
+      /* OpEnsure */ +[](NodeType *a, NodeType *b){ return false; },
     },
     /* TypeBool */ {
       /* OpMatch */ OpMatchDefault,
@@ -187,13 +187,13 @@ private:
       /* OpEnsure */ OpEnsureDefault,
     },
     /* TypeVec */ {
-      /* OpMatch */ +[](NodeType &a, NodeType &b){
-        if (!OpMatchDefault(a, b) || (a.childTypes.size() != b.childTypes.size())) {
+      /* OpMatch */ +[](NodeType *a, NodeType *b){
+        if (!OpMatchDefault(a, b) || (a->childTypes.size() != b->childTypes.size())) {
           return false;
         }
-        for (std::size_t i = 0; i < a.childTypes.size(); i++) {
+        for (std::size_t i = 0; i < a->childTypes.size(); i++) {
           // All vector children are ensured so match is sufficient.
-          if (a.childTypes[i]->match(*b.childTypes[i])) {
+          if (a->childTypes[i]->match(b->childTypes[i])) {
             return false;
           }
         }
@@ -206,52 +206,55 @@ private:
   void setType(TypeFlags Type) {
     if (isAmbiguous(Type)) {
       assert((Type == (TypeInt & TypeBool)) && "The only possible ambiguous type is int/bool!");
-      this->swapabbleMatch = OpMatchDefault;
-      this->swapabbleEnsure = OpEnsureDefault;
+      swapabbleMatch = OpMatchDefault;
+      swapabbleEnsure = OpEnsureDefault;
       return;
     }
     size_t flagIndex = __builtin_ctz(static_cast<std::uint64_t>(Type));
-    this->swapabbleMatch = funcTable[flagIndex][OpMatch];
-    this->swapabbleEnsure = funcTable[flagIndex][OpEnsure];
+    swapabbleMatch = funcTable[flagIndex][OpMatch];
+    swapabbleEnsure = funcTable[flagIndex][OpEnsure];
   }
 public:
   NodeType(TypeFlags Type) {
     setType(Type);
   }
 
-  void setNumVecChildren(std::size_t numChildren) {
-    assert((this->type == TypeVoid) && "Only vector types can store children types!");
-    this->childTypes.resize(numChildren);
+  bool isType(TypeFlags Type) {
+    return type == Type;
   }
 
-  void storeVecChildType(std::size_t index, NodeType* type) {
-    assert((this->type == TypeVoid) && "Only vector types can store children types!");
-    this->childTypes[index] = type;
+  void setNumVecChildren(std::size_t numChildren) {
+    assert((type == TypeVoid) && "Only vector types can store children types!");
+    childTypes.resize(numChildren);
+  }
+
+  void storeVecChildType(std::size_t Index, NodeType* childType) {
+    assert((type == TypeVoid) && "Only vector types can store children types!");
+    childTypes[Index] = childType;
   }
 
   // Here allowAmbiguity refers to whether or not we are allowing the mutually
   // ensured type to be ambiguous, and not whether we are allowing a and b to 
   // be ambiguous. Hence we do an && and not an || in the ambiguity condition.
-  static bool mutuallyEnsure(NodeType &a, NodeType &b, bool allowAmbiguity = false) {
-    if ((!allowAmbiguity && (isAmbiguous(a) && isAmbiguous(b))) || !a.match(b)) {
+  static bool mutuallyEnsure(NodeType *a, NodeType *b, bool allowAmbiguity = false) {
+    if ((!allowAmbiguity && (isAmbiguous(a) && isAmbiguous(b))) || !a->match(b)) {
       return false;
     }
   
-    TypeFlags mutualFlags = a.type & b.type;
-    a.setType(mutualFlags);
-    b.setType(mutualFlags);
+    TypeFlags mutualFlags = a->type & b->type;
+    a->setType(mutualFlags);
+    b->setType(mutualFlags);
     return true;
   }
 };
 
 class AST {
 public:
-  SemaInfo *typeInfo;
+  NodeType *typeInfo;
   std::string name;
-  SemaInfo::NodeType getNodeType() const { return typeInfo->getType(); };
   AST(const std::string &name) : name(name) {}
   virtual ~AST() {}
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) = 0;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) = 0;
   virtual void accept(ASTVisitor<void> &V) = 0;
 };
 
@@ -266,10 +269,10 @@ public:
   AST *getExpr() const { return E; };
   ProgramInfo getInfo() const { return Info; };
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
@@ -288,9 +291,9 @@ private:
 public:
   T getValue() const { return Value; }
 
-  virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
-    SemaInfo* S = V.visit(*this);
-    return S;
+  virtual NodeType* accept(ASTVisitor<NodeType*>& V) override {
+    NodeType *nt = V.visit(*this);
+    return nt;
   }
 
   virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
@@ -301,10 +304,10 @@ public:
     return Literal<Tag, FriendType>(value);
   }
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
@@ -316,9 +319,9 @@ private:
 public:
   void getValue() const { assert(false && "getValue() should not be called on Literal<void>"); }
 
-  virtual SemaInfo* accept(ASTVisitor<SemaInfo*>& V) override {
-      SemaInfo* S = V.visit(*this);
-      return S;
+  virtual NodeType* accept(ASTVisitor<NodeType*>& V) override {
+      NodeType *nt = V.visit(*this);
+      return nt;
   }
 
   virtual void accept(ASTVisitor<void>& V) override { V.visit(*this); }
@@ -327,10 +330,10 @@ public:
       return Literal<Tag, void>();
   }
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
@@ -362,10 +365,10 @@ public:
     return Prim<TagParam, FriendTypes...>(op, args...);
   }
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
@@ -381,10 +384,10 @@ public:
   StringRef getName() const { return name; };
   AST *getData() const { return data; };
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
@@ -397,10 +400,10 @@ public:
 
   std::vector<AST*> getData() const { return data; };
 
-  virtual SemaInfo *accept(ASTVisitor<SemaInfo*> &V) override {
-    SemaInfo *S = V.visit(*this);
-    this->typeInfo = S;
-    return S;
+  virtual NodeType *accept(ASTVisitor<NodeType*> &V) override {
+    NodeType *nt = V.visit(*this);
+    this->typeInfo = nt;
+    return nt;
   }
   virtual void accept(ASTVisitor<void> &V) override { V.visit(*this); };
 };
