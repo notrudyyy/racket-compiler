@@ -6,13 +6,41 @@
 #include <iostream>
 
 namespace {
-class ProgramCheck : public ASTVisitor<SemaInfo*> {
+class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
+  using enum NodeType::TypeFlags;
+  
   std::deque<std::string> callstack;
-  std::vector<std::pair<StringRef, SemaInfo*>> Context;
+  std::vector<std::pair<StringRef, NodeType*>> Context;
+
+  NodeType* searchContext(llvm::StringRef &name) {
+    for (auto it = Context.rbegin(); it != Context.rend(); it++) {
+      auto item = *it;
+      if (item.first == name) {
+        return item.second;
+      }
+    }
+    return nullptr;
+  }
+  
+  NodeType* defaultTypes[TypeFlagsSize+1] = {
+    new NodeType(TypeUndefined),
+    new NodeType(TypeBool),
+    new NodeType(TypeInt),
+    new NodeType(TypeVoid),
+    new NodeType(TypeVec),
+    new NodeType(TypeBool | TypeInt),
+  };
+
+  NodeType* getDefault(NodeType::TypeFlags flags) {
+    if (flags == (TypeBool | TypeInt)) {
+      return defaultTypes[TypeFlagsSize];
+    }
+    size_t flagIndex = __builtin_ctz(static_cast<std::uint64_t>(flags));
+    return defaultTypes[flagIndex];
+  }
 
 public:
-  using enum SemaInfo::NodeType;
-  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, EnumErrorCount };
+  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, EnumErrorCount };
   std::string errorString[EnumErrorCount] = {
     "ErrorNone",
     "ErrorTypeMismatch",
@@ -20,6 +48,7 @@ public:
     "ErrorBranchTypeMismatch",
     "ErrorAmbiguousType",
     "ErrorUnexpectedASTNode",
+    "ErrorIndexOutOfBounds",
   };
 
   [[noreturn]] void raiseError(ErrorCode err) {
@@ -35,256 +64,248 @@ public:
     throw std::runtime_error(errorString[err]);
   }
 
-  SemaInfo *visitNode(AST &node) {
-    callstack.push_back(node.name);
-    SemaInfo *S = node.accept(*this);
+  NodeType *visitNode(AST *node) {
+    callstack.push_back(node->name);
+    NodeType *S;
+    if (auto n = llvm::dyn_cast<Program>(node)) { S = n->accept(*this); }
+
+    if (auto n = llvm::dyn_cast<LiteralInt>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<LiteralBool>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<LiteralVoid>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<LiteralVector>(node)) { S = n->accept(*this); }
+    
+    if (auto n = llvm::dyn_cast<PrimNullaryRead>(node)) { S = n->accept(*this); }
+
+    if (auto n = llvm::dyn_cast<PrimUnarySet>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryMinus>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryLogNot>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryVecInit>(node)) { S = n->accept(*this); }
+    
+    if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryCmpLT>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryCmpGT>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryBegin>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryEqual>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryLogOr>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryMinus>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryWhile>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryCmpLTE>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryCmpGTE>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryLogAnd>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryVarDef>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryVecRef>(node)) { S = n->accept(*this); }
+    
+    if (auto n = llvm::dyn_cast<PrimTernaryVecSet>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimTernaryIf>(node)) { S = n->accept(*this); }
+    
     callstack.pop_back();
     return S;
-  }
-
-  SemaInfo *visitNode(AST *node) {
-    return visitNode(*node);
   }
 
   // #undef visitNode
   // #define visitNode(param) (std::cerr << "Calling FunctionName from " << __FUNCTION__ << ":" << __LINE__ << std::endl, visitNodeTemp(param))
 
-  void ensureOrRaise(SemaInfo *S, SemaInfo::NodeType t) {
-    if (!S->ensureType(t)) {
+  void isOrRaise(NodeType *S, NodeType::TypeFlags t) {
+    if (!S->isType(t)) {
       raiseError(ErrorTypeMismatch);
     }
   }
 
-  void ensureOrRaise(SemaInfo *S1, SemaInfo *S2, bool allowAmbiguity = false) {
-    if (!SemaInfo::mutuallyEnsureType(S1, S2, allowAmbiguity)) {
+  void ensureOrRaise(NodeType *S, NodeType::TypeFlags t) {
+    if (!S->ensure(getDefault(t))) {
+      raiseError(ErrorTypeMismatch);
+    }
+  }
+
+  void ensureOrRaise(NodeType *S1, NodeType *S2, bool allowAmbiguity = false) {
+    if (!NodeType::mutuallyEnsure(S1, S2, allowAmbiguity)) {
       raiseError(ErrorBranchTypeMismatch);
     }
   }
 
-  void equalOrRaise(Expr::ExprKind A, Expr::ExprKind B) {
-    if (A != B) {
-      raiseError(ErrorTypeMismatch);
-    }
-  }
-
-  void ifAmbigRaise(SemaInfo *S) {
-    if (S->isAmbiguousType()) {
+  void ifAmbigRaise(NodeType *S) {
+    if (NodeType::isAmbiguous(S)) {
       raiseError(ErrorAmbiguousType);
     }
   }
 
-  void ifUndefRaise(SemaInfo *S) {
-    if (!S->ensureType(~TypeUndefined)) {
-      raiseError(ErrorTypeMismatch);
-    }
+  virtual NodeType *visit(Program &node) {
   }
 
-  virtual SemaInfo *visit(Program &Node) override {
-    if (llvm::isa<Program>(Node)) {
-      SemaInfo *S = visitNode(Node.getExpr());
-      ifAmbigRaise(S);
-      ifUndefRaise(S);
-      return S;
-    }
-    raiseError(ErrorUnexpectedASTNode);
+  virtual NodeType *visit(Var &node) {
   }
 
-  virtual SemaInfo *visit(Expr &Node) override {
-    if (llvm::isa<Prim, Int, Var, Bool, Void, Begin>(Node)) {
-      return visitNode(Node);
-    }
-    raiseError(ErrorUnexpectedASTNode);
-  }
-
-  virtual SemaInfo *visit(Prim &Node) override {
-    auto &PrimNode = llvm::cast<Prim>(Node);
+  virtual NodeType *visit(LiteralInt &node) { return new NodeType(TypeBool); }
+  virtual NodeType *visit(LiteralBool &node) { return new NodeType(TypeInt); }
+  virtual NodeType *visit(LiteralVoid &node) { return new NodeType(TypeVoid); }
+  virtual NodeType *visit(LiteralVector &node) {
+    NodeType* nt = new NodeType(TypeVec);
+    auto children = node.getValue();
+    nt->setNumVecChildren(children.size());
     
-    // Read
-    if (PrimNode.getOp() == tok::read) {
-      if (callstack.size() >= 3) {
-        callstack.pop_back();
-        if (callstack.back() == "Var") {
-          callstack.pop_back();
-          if (callstack.back() == "Prim-Let") {
-            callstack.push_back("Var");
-            callstack.push_back("Prim");
-            return new SemaInfo(TypeInt);
-          }
-          callstack.push_back("Var");
-        }
-        else {
-          callstack.push_back("Prim");
-        }
-      }
-      return new SemaInfo(TypeInt | TypeBool);
+    for (std::size_t i = 0; i < children.size(); i++) {
+      nt->setVecChildType(i, visitNode(children[i]));
     }
 
-    // Minus, Logical Not, Set, VecLen
-    if (PrimNode.getE1() && !PrimNode.getE2()) {
-      SemaInfo::NodeType expectedType = TypeUndefined;
-      SemaInfo::NodeType returnType = TypeUndefined;
-      if (PrimNode.getOp() == tok::minus) {
-        expectedType = TypeInt;
-        returnType = TypeInt;
-      }
-      if (PrimNode.getOp() == tok::log_not) {
-        expectedType = TypeBool;
-        returnType = TypeBool;
-      }
-      if (PrimNode.getOp() == tok::kw_set) {
-        expectedType = ~TypeUndefined;
-        returnType = TypeVoid;
-      }
-      if (PrimNode.getOp() == tok::kw_vec_len) {
-        expectedType = TypeVec;
-        returnType = TypeInt;
-      }
-      ensureOrRaise(visitNode(PrimNode.getE1()), expectedType);
-      return new SemaInfo(returnType);
-    }
-
-    // Vector Ref
-    if (PrimNode.getOp() == tok::kw_vec_ref) {
-      SemaInfo *S1 = visitNode(Node.getE1());
-      ensureOrRaise(S1, TypeVec);
-
-      SemaInfo *S2 = visitNode(Node.getE2());
-      ensureOrRaise(S2, TypeInt);
-      equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
-
-      int index;
-      llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
-
-      SemaInfo* Ret = llvm::cast<Begin>(S1->getVecPtr())->getExprs()[index]->typeInfo;
-
-      return new SemaInfo(Ret);
-    }
-
-    // Vector Set
-    if (PrimNode.getOp() == tok::kw_vec_set) {
-      SemaInfo *S1 = visitNode(Node.getE1());
-      ensureOrRaise(S1, TypeVec);
-
-      SemaInfo *S2 = visitNode(Node.getE2());
-      ensureOrRaise(S2, TypeInt);
-      equalOrRaise(Node.getE2()->getKind(), Expr::ExprInt);
-
-      int index;
-      llvm::cast<Int>(Node.getE2())->getValue().getAsInteger(10, index);
-      SemaInfo::NodeType Check = llvm::cast<Begin>(S1->getVecPtr())->getExprs()[index]->getNodeType();
-
-      SemaInfo *S3 = visitNode(Node.getE3());
-      ensureOrRaise(S3, Check);
-
-      return new SemaInfo(TypeVoid);
-    }
-
-    // If
-    if (PrimNode.getOp() == tok::kw_cond_if) {
-      SemaInfo *S1 = visitNode(Node.getE1());
-      ensureOrRaise(S1, TypeBool);
-
-      SemaInfo *S2 = visitNode(Node.getE2());
-      SemaInfo *S3 = visitNode(Node.getE3());
-      ensureOrRaise(S2, S3, true);
-
-      // We do this to allow ambiguous if's to be resolved later.
-      // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
-      // be resolved when we return to the '+' AST node.
-      Node.getE3()->typeInfo = S2;
-      return S2;
-    }
-
-    // Equal
-    if (PrimNode.getOp() == tok::cmp_equal) {
-      SemaInfo *S1 = visitNode(PrimNode.getE1());
-      SemaInfo *S2 = visitNode(PrimNode.getE2());
-
-      ensureOrRaise(S1, S2);
-      ifAmbigRaise(S1);
-      return new SemaInfo(TypeBool);
-    }
-
-    // Logical And, Logical Or
-    if ((PrimNode.getOp() == tok::log_and) || (PrimNode.getOp() == tok::log_or)) {
-      SemaInfo *S1 = visitNode(PrimNode.getE1());
-      SemaInfo *S2 = visitNode(PrimNode.getE2());
-
-      ensureOrRaise(S1, TypeBool);
-      ensureOrRaise(S2, TypeBool);
-      return new SemaInfo(TypeBool);
-    }
-
-    // Let
-    if (PrimNode.getOp() == tok::kw_let) {
-      SemaInfo *Svar = visitNode(PrimNode.getE1());
-      SemaInfo *Sbody = visitNode(PrimNode.getE2());
-
-      ifAmbigRaise(Svar);
-      return Sbody;
-    }
-
-    // While
-    if (PrimNode.getOp() == tok::kw_loop_while) {
-      SemaInfo *Scond = visitNode(PrimNode.getE1());
-      SemaInfo *Sbody = visitNode(PrimNode.getE2());
-
-      ensureOrRaise(Scond, TypeBool);
-      ifAmbigRaise(Sbody);
-      return new SemaInfo(TypeVoid);
-    }
-
-    // Plus, Minus, <, <=, >, >=
-    SemaInfo::NodeType returnType = TypeUndefined;
-    if (PrimNode.getOp() == tok::plus || PrimNode.getOp() == tok::minus) {
-      returnType = TypeInt;
-    } else if (PrimNode.getOp() == tok::cmp_gt || PrimNode.getOp() == tok::cmp_gte || PrimNode.getOp() == tok::cmp_lt || PrimNode.getOp() == tok::cmp_lte) {
-      returnType = TypeBool;
-    } else {
-      raiseError(ErrorUnexpectedASTNode);
-    }
-
-    SemaInfo *S1 = visitNode(PrimNode.getE1());
-    SemaInfo *S2 = visitNode(PrimNode.getE2());
-    ensureOrRaise(S1, TypeInt);
-    ensureOrRaise(S2, TypeInt);
-    return new SemaInfo(returnType);
+    return nt;
   }
 
-  virtual SemaInfo *visit(Int &Node) override { return new SemaInfo(TypeInt); }
-  virtual SemaInfo *visit(Bool &Node) override { return new SemaInfo(TypeBool); }
-  virtual SemaInfo *visit(Void &Node) override { return new SemaInfo(TypeVoid); }
+  virtual NodeType *visit(PrimNullaryRead) { return new NodeType(TypeInt | TypeBool); }
 
-  virtual SemaInfo *visit(Var &Node) override {
-    if (Node.getValue()) {
-      SemaInfo *S = visitNode(Node.getValue());
-      ifAmbigRaise(S);
-      Context.push_back({Node.getName(), S});
-      return new SemaInfo(S);
+  virtual NodeType *visit(PrimUnaryMinus &node) {
+    ensureOrRaise(visitNode(node.getParam<0>()), TypeInt);
+    return new NodeType(TypeInt);
+  }
+  virtual NodeType *visit(PrimUnaryLogNot &node) {
+    ensureOrRaise(visitNode(node.getParam<0>()), TypeInt);
+    return new NodeType(TypeInt);
+  }
+  virtual NodeType *visit(PrimUnaryVarRef &node) {
+    auto name = node.getParam<0>();
+    auto type = searchContext(name);
+    if (type == nullptr) {
+      raiseError(ErrorUndefinedVar);
     }
+    return new NodeType(type);
+  }
+  virtual NodeType *visit(PrimUnaryVecLen &node) {
+    auto vec = node.getParam<0>();
+    isOrRaise(visitNode(vec), TypeVoid);
+    return new NodeType(TypeInt);
+  }
+  
 
-    for (auto it = Context.rbegin(); it != Context.rend(); it++) {
-      StringRef& temp = (*it).first;
-      if (temp == Node.getName()) {
-        return new SemaInfo((*it).second);
-      }
+  virtual NodeType *visit(PrimBinaryVarDef &node) {
+    auto name = node.getParam<0>();
+    auto data = visitNode(node.getParam<1>());
+    ifAmbigRaise(data);
+    Context.emplace_back(name, data);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryLet &node) {
+    auto var = visitNode(node.getParam<0>());
+    auto body = visitNode(node.getParam<1>());
+    Context.pop_back();
+    return body;
+  }
+  virtual NodeType *visit(PrimBinarySet &node) {
+    auto var = visitNode(node.getParam<0>());
+    auto data = visitNode(node.getParam<1>());
+    ensureOrRaise(var, data);
+    return new NodeType(TypeVoid);
+  }
+  virtual NodeType *visit(PrimBinaryPlus &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeInt);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeInt);
+    return new NodeType(TypeInt);
+  }
+  virtual NodeType *visit(PrimBinaryCmpLT &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeInt);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeInt);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryCmpGT &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeInt);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeInt);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryBegin &node) {
+    auto children = node.getParam<0>();
+    for (auto child : children) {
+      ifAmbigRaise(visitNode(child));
     }
-
-    raiseError(ErrorUndefinedVar);
+    return visitNode(node.getParam<1>());
+  }
+  virtual NodeType *visit(PrimBinaryEqual &node) {
+    auto a = visitNode(node.getParam<0>());
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(a, b);
+    ifAmbigRaise(a);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryLogOr &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeBool);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeBool);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryMinus &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeInt);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeInt);
+    return new NodeType(TypeInt);
+  }
+  virtual NodeType *visit(PrimBinaryWhile &node) {
+    auto cond = visitNode(node.getParam<0>());
+    auto body = visitNode(node.getParam<1>());
+    ensureOrRaise(cond, TypeBool);
+    ifAmbigRaise(body);
+    return new NodeType(TypeVoid);
+  }
+  virtual NodeType *visit(PrimBinaryCmpLTE &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeBool);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeBool);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryCmpGTE &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeBool);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeBool);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryLogAnd &node) {
+    auto a = visitNode(node.getParam<0>());
+    ensureOrRaise(a, TypeBool);
+    auto b = visitNode(node.getParam<1>());
+    ensureOrRaise(b, TypeBool);
+    return new NodeType(TypeBool);
+  }
+  virtual NodeType *visit(PrimBinaryVecRef &node) {
+    auto vec = visitNode(node.getParam<0>());
+    isOrRaise(vec, TypeVec);
+    auto idx = node.getParam<1>()->getValue();
+    if ((idx < 0) || (idx >= vec->getNumVecChildren())) {
+      raiseError(ErrorIndexOutOfBounds);
+    }
+    return new NodeType(vec->getVecChildType(idx));
   }
 
-  virtual SemaInfo *visit(Begin &Node) override {
-    const std::vector<Expr*> &exprs = Node.getExprs();
-    for (auto expr : exprs) {
-      ifAmbigRaise(visitNode(expr));
+  virtual NodeType *visit(PrimTernaryVecSet &node) {
+    auto vec = visitNode(node.getParam<0>());
+    isOrRaise(vec, TypeVec);
+    auto idx = node.getParam<1>()->getValue();
+    if ((idx < 0) || (idx >= vec->getNumVecChildren())) {
+      raiseError(ErrorIndexOutOfBounds);
     }
-
-    if (Node.getLast() == NULL) {
-      return new SemaInfo(TypeVec, &Node);
-    }
-
-    SemaInfo *S = visitNode(Node.getLast());
-    return S;
+    auto data = visitNode(node.getParam<2>());
+    ensureOrRaise(vec->getVecChildType(idx), data);
+    return new NodeType(TypeVoid);
+  }
+  virtual NodeType *visit(PrimTernaryIf &node) {
+    auto cond = visitNode(node.getParam<0>());
+    ensureOrRaise(cond, TypeBool);
+    auto br1 = visitNode(node.getParam<1>());
+    auto br2 = visitNode(node.getParam<2>());
+    ensureOrRaise(br1, br2, true);
+    // We do this to allow ambiguous if's to be resolved later.
+    // For example (+ (if (eq? 3 4) (read) (read)) 5) can only
+    // be resolved when we return to the '+' AST node.
+    node.getParam<2>()->typeInfo = br1;
+    return br1;
   }
 };
 } // namespace
@@ -293,6 +314,6 @@ bool Sema::semantic(AST *Tree) {
   if (!Tree)
     return false;
   ProgramCheck Check;
-  Tree->accept(Check);
+  static_cast<Program*>(Tree)->accept(Check);
   return true;
 }

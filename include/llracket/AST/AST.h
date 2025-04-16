@@ -79,15 +79,15 @@ struct is_same_tuple<std::tuple<T1s...>, std::tuple<T2s...>>
     inline constexpr char LiteralName##TAG[] = "Literal" #TAG;                                              \
     struct LiteralTag##TAG : StringTag<LiteralName##TAG> {};                                                \
     template <>                                                                                             \
-    struct LiteralTraits<LiteralTag##TAG> { using OperandType = TYPE; };
+    struct LiteralTraits<LiteralTag##TAG> { using OperandType = TYPE; };                                    \
+    using Literal##TAG = Literal<LiteralTag##TAG, LiteralTraits<LiteralTag##TAG>::OperandType>;
 
 #define DEFINE_PRIM_TRAITS(ARITY, TAG, ...)                                                                 \
     inline constexpr char Prim##ARITY##OpName##TAG[] = "Prim" #TAG;                                         \
     struct Prim##ARITY##OpTag##TAG : StringTag<Prim##ARITY##OpName##TAG> {};                                \
     template <>                                                                                             \
-    struct PrimTraits<Prim##ARITY##OpTag##TAG> { using OperandTypes = std::tuple<__VA_ARGS__>; };
-
-#define LITERAL_TYPEDEF(TAG) Literal<LiteralTag##TAG, LiteralTraits<LiteralTag##TAG>::OperandType>
+    struct PrimTraits<Prim##ARITY##OpTag##TAG> { using OperandTypes = std::tuple<__VA_ARGS__>; };           \
+    using Prim##ARITY##TAG = Prim<Prim##ARITY##OpTag##TAG, __VA_ARGS__>;
 
 /*
 The Void literal is defined as an overloaded instance of Literal due to the inherent
@@ -96,18 +96,19 @@ limitation of the void type not being able to be a parameter to a function.
 
 DEFINE_LITERAL_TRAITS(Int, int)
 DEFINE_LITERAL_TRAITS(Bool, bool)
+DEFINE_LITERAL_TRAITS(Void, void)
 DEFINE_LITERAL_TRAITS(Vector, std::vector<AST*>)
 
 DEFINE_PRIM_TRAITS(Nullary, Read)
 
-DEFINE_PRIM_TRAITS(Unary, Set, Var*)
 DEFINE_PRIM_TRAITS(Unary, Minus, AST*)
 DEFINE_PRIM_TRAITS(Unary, LogNot, AST*)
+DEFINE_PRIM_TRAITS(Unary, VecLen, AST*)
 DEFINE_PRIM_TRAITS(Unary, VarRef, llvm::StringRef)
-DEFINE_PRIM_TRAITS(Unary, VecLen, LITERAL_TYPEDEF(Vector))
-DEFINE_PRIM_TRAITS(Unary, VecInit, std::vector<AST*>)
 
-DEFINE_PRIM_TRAITS(Binary, Let, Var*, AST*)
+DEFINE_PRIM_TRAITS(Binary, VarDef, llvm::StringRef, AST*)
+DEFINE_PRIM_TRAITS(Binary, Let, PrimBinaryVarDef*, AST*)
+DEFINE_PRIM_TRAITS(Binary, Set, PrimUnaryVarRef*, AST*)
 DEFINE_PRIM_TRAITS(Binary, Plus, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpLT, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpGT, AST*, AST*)
@@ -119,13 +120,11 @@ DEFINE_PRIM_TRAITS(Binary, While, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpLTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
-DEFINE_PRIM_TRAITS(Binary, VarDef, llvm::StringRef, AST*)
-DEFINE_PRIM_TRAITS(Binary, VecRef, LITERAL_TYPEDEF(Vector), LITERAL_TYPEDEF(Int))
+DEFINE_PRIM_TRAITS(Binary, VecRef, AST*, LiteralInt*)
 
-DEFINE_PRIM_TRAITS(Ternary, VecSet, LITERAL_TYPEDEF(Vector), LITERAL_TYPEDEF(Int), AST*)
+DEFINE_PRIM_TRAITS(Ternary, VecSet, AST*, LiteralInt*, AST*)
 DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)
 
-#undef LITERAL_TYPEDEF
 #undef DEFINE_LITERAL_TRAITS
 #undef DEFINE_PRIM_TRAITS
 
@@ -247,6 +246,10 @@ public:
     setType(Type);
   }
 
+  NodeType(NodeType *nt) {
+    setType(nt->type);
+  }
+
   bool isType(TypeFlags Type) {
     return type == Type;
   }
@@ -256,9 +259,19 @@ public:
     childTypes.resize(numChildren);
   }
 
-  void storeVecChildType(std::size_t Index, NodeType* childType) {
+  std::size_t getNumVecChildren() {
+    assert((type == TypeVoid) && "Only vector types can store children types!");
+    return childTypes.size();
+  }
+
+  void setVecChildType(std::size_t Index, NodeType *childType) {
     assert((type == TypeVoid) && "Only vector types can store children types!");
     childTypes[Index] = childType;
+  }
+
+  NodeType *getVecChildType(std::size_t Index) {
+    assert((type == TypeVoid) && "Only vector types can store children types!");
+    return childTypes[Index];
   }
 
   // Here allowAmbiguity refers to whether or not we are allowing the mutually
@@ -381,21 +394,6 @@ public:
 
   llvm::StringRef getName() const { return name; }
   AST *getData() const { return data; }
-
-  template<typename Visitor>
-  auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
-  }
-};
-
-class Vector : public AST {
-  std::vector<AST*> data;
-public:
-  Vector(std::vector<AST*> Data) : AST("Vector"), data(Data) {}
-
-  std::vector<AST*> getData() const { return data; }
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
