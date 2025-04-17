@@ -46,7 +46,7 @@ class Parser {
 
   AST *parseExpr();
   std::pair<StringRef, AST*> parseDefs();
-  AST *Parser::parseType();
+  AST *parseType();
 
 public:
   Parser(Lexer &Lex, DiagnosticsEngine &Diags) : Lex(Lex), Diags(Diags) {

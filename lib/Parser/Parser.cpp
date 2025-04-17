@@ -31,8 +31,8 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
     throw std::runtime_error("ParseError");
   };
 
-  if (!expect(TokenKind::l_paren))
-    ErrorHandler();
+  if (!Tok.is(TokenKind::l_paren))
+    return {"", nullptr};
   
   if (!peek().is(TokenKind::kw_define))
     return {"", nullptr};
@@ -50,11 +50,14 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
 
   std::vector<PrimBinaryVarDef*> funcparams;
   while (Tok.getKind() != TokenKind::r_paren) {
-    auto paramname = parseExpr();
+    if (!Tok.is(TokenKind::var))
+      ErrorHandler();
+    auto paramname = Tok.getText();
+    advance();
     if (!consume(TokenKind::colon))
       ErrorHandler();
     auto paramtype = parseType();
-    funcparams.emplace_back(paramname, paramtype);
+    funcparams.push_back(new PrimBinaryVarDef(paramname, paramtype));
   }
 
   if (!consume(TokenKind::r_paren))
