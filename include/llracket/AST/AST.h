@@ -72,10 +72,11 @@ enum class ASTKind {
   PrimBinaryLogAnd,
   PrimBinaryVecRef,
   PrimBinaryTypeFunc,
+  PrimBinaryFuncRef,
   // Ternary Prims
   PrimTernaryVecSet,
   PrimTernaryIf,
-  PrimTernaryFunc
+  PrimTernaryFuncDef
 };
 
 class AST {
@@ -191,10 +192,11 @@ DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, VecRef, AST*, LiteralInt*)
 DEFINE_PRIM_TRAITS(Binary, TypeFunc, std::vector<AST*>, AST*)
+DEFINE_PRIM_TRAITS(Binary, FuncRef, llvm::StringRef, std::vector<AST*>)
 
 DEFINE_PRIM_TRAITS(Ternary, VecSet, AST*, LiteralInt*, AST*)
 DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)
-DEFINE_PRIM_TRAITS(Ternary, Func, std::vector<PrimBinaryVarDef*>, AST*, AST*)
+DEFINE_PRIM_TRAITS(Ternary, FuncDef, std::vector<PrimBinaryVarDef*>, PrimBinaryVarDef*, AST*)
 
 #undef DEFINE_LITERAL_TRAITS
 #undef DEFINE_PRIM_TRAITS
@@ -215,7 +217,8 @@ public:
     TypeInt = 1ULL << 2,
     TypeVoid = 1ULL << 3,
     TypeVec = 1ULL << 4,
-    TypeFlagsSize = 5,
+    TypeFunc = 1ULL << 5,
+    TypeFlagsSize = 6,
   };
   friend inline TypeFlags operator|(const TypeFlags &a, const TypeFlags &b) {
     return static_cast<TypeFlags>(static_cast<std::uint64_t>(a) | static_cast<std::uint64_t>(b));
@@ -256,10 +259,14 @@ private:
     return true;
   }
 
-  /* Contains child node types. Only needed for TypeVec. */
+  /* Contains child node types. Only needed for TypeVec/TypeFunc. */
   std::vector<NodeType*> childTypes;
 
+  /* Contains return type. Only needed for TypeFunc. */
+  NodeType* retType;
+
   static bool OpMatchVec(NodeType *a, NodeType *b);
+  static bool OpMatchFunc(NodeType *a, NodeType *b);
 
   /* Lookup table to swap class methods when type changes. */
   static TypeOpFunction funcTable[TypeFlagsSize][TypeOpSize];
@@ -284,6 +291,9 @@ public:
     setType(nt->type);
     if (type == TypeVec) {
       childTypes = nt->childTypes;
+    } else if (type == TypeFunc) {
+      childTypes = nt->childTypes;
+      retType = nt->retType;
     }
   }
 
@@ -311,6 +321,36 @@ public:
     return childTypes[Index];
   }
 
+  void setNumFuncParams(std::size_t numParams) {
+    assert((type == TypeFunc) && "Only function types can store param types!");
+    childTypes.resize(numParams);
+  }
+
+  std::size_t getNumFuncParams() {
+    assert((type == TypeFunc) && "Only function types can store param types!");
+    return childTypes.size();
+  }
+
+  void setFuncParamType(std::size_t Index, NodeType *paramType) {
+    assert((type == TypeFunc) && "Only function types can store param types!");
+    childTypes[Index] = paramType;
+  }
+
+  NodeType *getFuncParamType(std::size_t Index) {
+    assert((type == TypeFunc) && "Only function types can store param types!");
+    return childTypes[Index];
+  }
+
+  void setFuncRetType(NodeType *retType) {
+    assert((type == TypeFunc) && "Only function types can store ret type!");
+    this->retType = retType;
+  }
+
+  NodeType *getFuncRetType() {
+    assert((type == TypeFunc) && "Only function types can store ret type!");
+    return retType;
+  }
+
   // Here allowAmbiguity refers to whether or not we are allowing the mutually
   // ensured type to be ambiguous, and not whether we are allowing a and b to 
   // be ambiguous. Hence we do an && and not an || in the ambiguity condition.
@@ -328,6 +368,21 @@ public:
 
 inline bool NodeType::OpMatchVec(NodeType *a, NodeType *b) {
   if (!OpMatchDefault(a, b) || (a->childTypes.size() != b->childTypes.size())) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a->childTypes.size(); i++) {
+    if (!a->childTypes[i]->ensure(b->childTypes[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline bool NodeType::OpMatchFunc(NodeType *a, NodeType *b) {
+  if (!OpMatchDefault(a, b) || (a->childTypes.size() != b->childTypes.size())) {
+    return false;
+  }
+  if (!OpMatchDefault(a->retType, b->retType)) {
     return false;
   }
   for (std::size_t i = 0; i < a->childTypes.size(); i++) {
@@ -359,14 +414,18 @@ inline NodeType::TypeOpFunction NodeType::funcTable[TypeFlagsSize][TypeOpSize] =
     /* OpMatch */ OpMatchVec,
     /* OpEnsure */ OpEnsureDefault,
   },
+  /* TypeFunc */ {
+    /* OpMatch */ OpMatchFunc,
+    /* OpEnsure */ OpEnsureDefault,
+  },
 };
 
 
 class Program : public AST {
   AST *E;
-  std::map<StringRef, AST*> Funcs;
-
+  
 public:
+  std::map<StringRef, AST*> Funcs;
   Program(AST *E) : Program(E, {}) {};
   Program(AST *E, std::map<StringRef, AST*> Funcs) : AST("Program"), E(E), Funcs(Funcs) {};
 

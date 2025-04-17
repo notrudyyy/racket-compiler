@@ -10,10 +10,11 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
   using enum NodeType::TypeFlags;
   
   std::deque<std::string> callstack;
-  std::vector<std::pair<StringRef, NodeType*>> Context;
+  std::map<llvm::StringRef, NodeType*> funcContext;
+  std::vector<std::pair<StringRef, NodeType*>> varContext;
 
-  NodeType* searchContext(llvm::StringRef &name) {
-    for (auto it = Context.rbegin(); it != Context.rend(); it++) {
+  NodeType* searchVarContext(llvm::StringRef &name) {
+    for (auto it = varContext.rbegin(); it != varContext.rend(); it++) {
       auto item = *it;
       if (item.first == name) {
         return item.second;
@@ -21,10 +22,16 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
     }
     return nullptr;
   }
+  NodeType* searchFuncContext(llvm::StringRef &name) {
+    if (funcContext.find(name) != funcContext.end()) {
+      return funcContext.at(name);
+    }
+    return nullptr;
+  }
 
 public:
   virtual ~ProgramCheck() {}
-  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, EnumErrorCount };
+  enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, ErrorUndefinedFunc, ErrorDisallowedVarName, EnumErrorCount };
   std::string errorString[EnumErrorCount] = {
     "ErrorNone",
     "ErrorTypeMismatch",
@@ -33,6 +40,8 @@ public:
     "ErrorAmbiguousType",
     "ErrorUnexpectedASTNode",
     "ErrorIndexOutOfBounds",
+    "ErrorUndefinedFunc",
+    "ErrorDisallowedVarName",
   };
 
   [[noreturn]] void raiseError(ErrorCode err) {
@@ -59,12 +68,17 @@ public:
     if (auto n = llvm::dyn_cast<LiteralVector>(node)) { S = n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimNullaryRead>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeInt>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeBool>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeVoid>(node)) { S = n->accept(*this); }
 
     if (auto n = llvm::dyn_cast<PrimUnaryMinus>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryLogNot>(node)) { S = n->accept(*this); }
-    if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryTypeVec>(node)) { S = n->accept(*this); }
     
+    if (auto n = llvm::dyn_cast<PrimBinaryVarDef>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinarySet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { S = n->accept(*this); }
@@ -78,11 +92,13 @@ public:
     if (auto n = llvm::dyn_cast<PrimBinaryCmpLTE>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpGTE>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryLogAnd>(node)) { S = n->accept(*this); }
-    if (auto n = llvm::dyn_cast<PrimBinaryVarDef>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryVecRef>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryTypeFunc>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryFuncRef>(node)) { S = n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimTernaryVecSet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimTernaryIf>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimTernaryFuncDef>(node)) { S = n->accept(*this); }
 
     if (S == nullptr) {
       raiseError(ErrorUnexpectedASTNode);
@@ -120,6 +136,10 @@ public:
   }
 
   virtual NodeType *visit(Program &node) { 
+    for (auto it : node.Funcs) {
+      auto funcname = it.first;
+      visitNode(it.second);
+    }
     auto nt = visitNode(node.getExpr());
     ifAmbigRaise(nt);
     if (nt->match(new NodeType(TypeUndefined))) {
@@ -138,6 +158,7 @@ public:
     
     for (std::size_t i = 0; i < children.size(); i++) {
       nt->setVecChildType(i, visitNode(children[i]));
+      ifAmbigRaise(nt->getVecChildType(i));
       if (nt->getVecChildType(i)->isType(TypeVoid)) {
         raiseError(ErrorTypeMismatch);
       }
@@ -149,21 +170,24 @@ public:
   virtual NodeType *visit(PrimNullaryRead) {
     if (callstack.size() >= 3) {
       callstack.pop_back();
-      if (callstack.back() == "PrimVarDef") {
+      if (callstack.back() == PrimBinaryOpNameVarDef) {
         callstack.pop_back();
-        if (callstack.back() == "PrimLet") {
-          callstack.push_back("PrimVarDef");
-          callstack.push_back("PrimNullaryRead");
+        if (callstack.back() == PrimBinaryOpNameLet) {
+          callstack.push_back(PrimBinaryOpNameVarDef);
+          callstack.push_back(PrimNullaryOpNameRead);
           return new NodeType(TypeInt);
         }
-        callstack.push_back("PrimVarDef");
+        callstack.push_back(PrimBinaryOpNameVarDef);
       }
       else {
-        callstack.push_back("PrimNullaryRead");
+        callstack.push_back(PrimNullaryOpNameRead);
       }
     } 
     return new NodeType(TypeInt | TypeBool);
   }
+  virtual NodeType *visit(PrimNullaryTypeInt) { return new NodeType(TypeInt); }
+  virtual NodeType *visit(PrimNullaryTypeBool) { return new NodeType(TypeBool); }
+  virtual NodeType *visit(PrimNullaryTypeVoid) { return new NodeType(TypeVoid); }
 
   virtual NodeType *visit(PrimUnaryMinus &node) {
     ensureOrRaise(visitNode(node.getParam<0>()), TypeInt);
@@ -173,32 +197,48 @@ public:
     ensureOrRaise(visitNode(node.getParam<0>()), TypeBool);
     return new NodeType(TypeBool);
   }
-  virtual NodeType *visit(PrimUnaryVarRef &node) {
-    auto name = node.getParam<0>();
-    auto type = searchContext(name);
-    if (type == nullptr) {
-      raiseError(ErrorUndefinedVar);
-    }
-    return new NodeType(type);
-  }
   virtual NodeType *visit(PrimUnaryVecLen &node) {
     auto vec = node.getParam<0>();
     isOrRaise(visitNode(vec), TypeVoid);
     return new NodeType(TypeInt);
   }
-  
+  virtual NodeType *visit(PrimUnaryVarRef &node) {
+    auto name = node.getParam<0>();
+    auto type = searchVarContext(name);
+    if (type == nullptr) {
+      raiseError(ErrorUndefinedVar);
+    }
+    return new NodeType(type);
+  }
+  virtual NodeType *visit(PrimUnaryTypeVec &node) {
+    NodeType* nt = new NodeType(TypeVec);
+    auto children = node.getParam<0>();
+    nt->setNumVecChildren(children.size());
+    
+    for (std::size_t i = 0; i < children.size(); i++) {
+      nt->setVecChildType(i, visitNode(children[i]));
+      if (nt->getVecChildType(i)->isType(TypeVoid)) {
+        raiseError(ErrorTypeMismatch);
+      }
+    }
+
+    return nt;
+  }
 
   virtual NodeType *visit(PrimBinaryVarDef &node) {
     auto name = node.getParam<0>();
+    if (searchFuncContext(name)) {
+      raiseError(ErrorDisallowedVarName);
+    }
     auto data = visitNode(node.getParam<1>());
     ifAmbigRaise(data);
-    Context.emplace_back(name, data);
+    varContext.emplace_back(name, data);
     return new NodeType(data);
   }
   virtual NodeType *visit(PrimBinaryLet &node) {
     visitNode(node.getParam<0>());
     auto body = visitNode(node.getParam<1>());
-    Context.pop_back();
+    varContext.pop_back();
     return body;
   }
   virtual NodeType *visit(PrimBinarySet &node) {
@@ -293,6 +333,33 @@ public:
     }
     return new NodeType(vec->getVecChildType(idx));
   }
+  virtual NodeType *visit(PrimBinaryTypeFunc &node) {
+    NodeType* nt = new NodeType(TypeFunc);
+    auto children = node.getParam<0>();
+    nt->setNumFuncParams(children.size());
+    
+    for (std::size_t i = 0; i < children.size(); i++) {
+      nt->setFuncParamType(i, visitNode(children[i]));
+      ifAmbigRaise(nt->getFuncParamType(i));
+    }
+
+    auto rettype = visitNode(node.getParam<1>());
+    nt->setFuncRetType(rettype);
+
+    return nt;
+  }
+  virtual NodeType *visit(PrimBinaryFuncRef &node) {
+    auto funcname = node.getParam<0>();
+    NodeType *functype = searchFuncContext(funcname);
+    if (functype == nullptr) {
+      raiseError(ErrorUndefinedFunc);
+    }
+    auto funcparams = node.getParam<1>();
+    for (std::size_t i = 0; i < funcparams.size(); i++) {
+      ensureOrRaise(visitNode(funcparams[i]), functype->getFuncParamType(i));
+    }
+    return new NodeType(functype->getFuncRetType());
+  }
 
   virtual NodeType *visit(PrimTernaryVecSet &node) {
     auto vec = visitNode(node.getParam<0>());
@@ -316,6 +383,37 @@ public:
     // be resolved when we return to the '+' AST node.
     node.getParam<2>()->typeInfo = br1;
     return br1;
+  }
+  virtual NodeType *visit(PrimTernaryFuncDef &node) {
+    NodeType *nt = new NodeType(TypeFunc);
+    auto params = node.getParam<0>();
+    nt->setNumFuncParams(params.size());
+    std::unordered_set<std::string> paramnames;
+    for (std::size_t i = 0; i < params.size(); i++) {
+      auto paramname = params[i]->getParam<0>();
+      if (searchFuncContext(paramname) || (paramnames.find(paramname.str()) != paramnames.end())) {
+        raiseError(ErrorDisallowedVarName);
+      }
+      paramnames.insert(paramname.str());
+      nt->setFuncParamType(i, visitNode(params[i]->getParam<1>()));
+      ifAmbigRaise(nt->getFuncParamType(i));
+      if (nt->getFuncParamType(i)->isType(TypeVoid)) {
+        raiseError(ErrorTypeMismatch);
+      }
+    }
+    paramnames.clear();
+    auto rettype = visitNode(node.getParam<1>()->getParam<1>());
+    for (std::size_t i = 0; i < params.size(); i++) {
+      auto paramname = params[i]->getParam<0>();
+      varContext.push_back({paramname, nt->getFuncParamType(i)});
+    }
+    auto body = visitNode(node.getParam<2>());
+    ensureOrRaise(rettype, body);
+    for (std::size_t i = 0; i < params.size(); i++) {
+      varContext.pop_back();
+    }
+    funcContext.insert({node.getParam<1>()->getParam<0>(), nt});
+    return nt;
   }
 };
 } // namespace

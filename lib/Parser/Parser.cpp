@@ -68,7 +68,7 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
   auto functype = parseType();
   auto funcbody = parseExpr();
 
-  return {funcname, new PrimTernaryFunc(funcparams, functype, funcbody)};
+  return {funcname, new PrimTernaryFuncDef(funcparams, new PrimBinaryVarDef(funcname, functype), funcbody)};
 }
 
 AST *Parser::parseType() {
@@ -416,6 +416,15 @@ AST *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     return new PrimBinaryMinus(a, b);
+  }
+
+  if (Tok.is(TokenKind::var)) {
+    auto funcname = Tok.getText();
+    std::vector<AST*> params;
+    while (Tok.getKind() != TokenKind::r_paren) {
+      params.push_back(parseExpr());
+    }
+    return new PrimBinaryFuncRef(funcname, params);
   }
 
   return ErrorHandler();
