@@ -46,11 +46,15 @@ enum class ASTKind {
   LiteralVector,
   // Nullary Prims
   PrimNullaryRead,
+  PrimNullaryTypeInt,
+  PrimNullaryTypeBool,
+  PrimNullaryTypeVoid,
   // Unary Prims
   PrimUnaryMinus,
   PrimUnaryLogNot,
   PrimUnaryVecLen,
   PrimUnaryVarRef,
+  PrimUnaryTypeVec,
   // Binary Prims
   PrimBinaryVarDef,
   PrimBinaryLet,
@@ -67,9 +71,11 @@ enum class ASTKind {
   PrimBinaryCmpGTE,
   PrimBinaryLogAnd,
   PrimBinaryVecRef,
+  PrimBinaryTypeFunc,
   // Ternary Prims
   PrimTernaryVecSet,
-  PrimTernaryIf
+  PrimTernaryIf,
+  PrimTernaryFunc
 };
 
 class AST {
@@ -159,11 +165,15 @@ DEFINE_LITERAL_TRAITS(Void, void)
 DEFINE_LITERAL_TRAITS(Vector, std::vector<AST*>)
 
 DEFINE_PRIM_TRAITS(Nullary, Read, void*)
+DEFINE_PRIM_TRAITS(Nullary, TypeInt, void*)
+DEFINE_PRIM_TRAITS(Nullary, TypeBool, void*)
+DEFINE_PRIM_TRAITS(Nullary, TypeVoid, void*)
 
 DEFINE_PRIM_TRAITS(Unary, Minus, AST*)
 DEFINE_PRIM_TRAITS(Unary, LogNot, AST*)
 DEFINE_PRIM_TRAITS(Unary, VecLen, AST*)
 DEFINE_PRIM_TRAITS(Unary, VarRef, llvm::StringRef)
+DEFINE_PRIM_TRAITS(Unary, TypeVec, std::vector<AST*>)
 
 DEFINE_PRIM_TRAITS(Binary, VarDef, llvm::StringRef, AST*)
 DEFINE_PRIM_TRAITS(Binary, Let, PrimBinaryVarDef*, AST*)
@@ -180,9 +190,11 @@ DEFINE_PRIM_TRAITS(Binary, CmpLTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, VecRef, AST*, LiteralInt*)
+DEFINE_PRIM_TRAITS(Binary, TypeFunc, std::vector<AST*>, AST*)
 
 DEFINE_PRIM_TRAITS(Ternary, VecSet, AST*, LiteralInt*, AST*)
 DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)
+DEFINE_PRIM_TRAITS(Ternary, Func, std::vector<PrimBinaryVarDef*>, AST*, AST*)
 
 #undef DEFINE_LITERAL_TRAITS
 #undef DEFINE_PRIM_TRAITS
@@ -352,11 +364,11 @@ inline NodeType::TypeOpFunction NodeType::funcTable[TypeFlagsSize][TypeOpSize] =
 
 class Program : public AST {
   AST *E;
-  ProgramInfo Info;
+  std::map<StringRef, AST*> Funcs;
 
 public:
-  Program(AST *E) : Program(E, ProgramInfo()) {};
-  Program(AST *E, ProgramInfo Info) : AST("Program"), E(E), Info(Info) {};
+  Program(AST *E) : Program(E, {}) {};
+  Program(AST *E, std::map<StringRef, AST*> Funcs) : AST("Program"), E(E), Funcs(Funcs) {};
 
   ASTKind getKind() const override { return ASTKind::Program; }
   static bool classof(const AST *A) {
@@ -364,7 +376,8 @@ public:
   }
 
   AST *getExpr() const { return E; };
-  ProgramInfo getInfo() const { return Info; };
+  AST *getFunc(StringRef FuncName) const { return Funcs.at(FuncName); };
+  bool isFunc(StringRef FuncName) const { return Funcs.find(FuncName) != Funcs.end(); };
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {

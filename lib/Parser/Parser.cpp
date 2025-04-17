@@ -8,10 +8,117 @@ using namespace llracket;
 using tok::TokenKind;
 
 AST *Parser::parse() {
-  Program *P = new Program(parseExpr());
+  std::map<StringRef, AST*> funcs;
+  while (true) {
+    auto func = parseDefs();
+    if (func.second == nullptr) {
+      break;
+    }
+    if (funcs.find(func.first) != funcs.end()) {
+      return nullptr;
+    }
+    funcs.insert(func);
+  }
+  Program *P = new Program(parseExpr(), funcs);
   AST *Res = llvm::dyn_cast<AST>(P);
   expect(TokenKind::eof);
   return Res;
+}
+
+std::pair<StringRef, AST*> Parser::parseDefs() {
+  auto ErrorHandler = [this]() {
+    Diags.report(Tok.getLocation(), diag::err_unexpected_token, Tok.getText());
+    throw std::runtime_error("ParseError");
+  };
+
+  if (!expect(TokenKind::l_paren))
+    ErrorHandler();
+  
+  if (!peek().is(TokenKind::kw_define))
+    return {"", nullptr};
+  
+  advance(2);
+  
+  if (!consume(TokenKind::l_paren))
+    ErrorHandler();
+  
+  if (!expect(TokenKind::var))
+    ErrorHandler();
+  
+  auto funcname = Tok.getText();
+  advance();
+
+  std::vector<PrimBinaryVarDef*> funcparams;
+  while (Tok.getKind() != TokenKind::r_paren) {
+    auto paramname = parseExpr();
+    if (!consume(TokenKind::colon))
+      ErrorHandler();
+    auto paramtype = parseType();
+    funcparams.emplace_back(paramname, paramtype);
+  }
+
+  if (!consume(TokenKind::r_paren))
+    ErrorHandler();
+  if (!consume(TokenKind::colon))
+    ErrorHandler();
+  
+  auto functype = parseType();
+  auto funcbody = parseExpr();
+
+  return {funcname, new PrimTernaryFunc(funcparams, functype, funcbody)};
+}
+
+AST *Parser::parseType() {
+  auto ErrorHandler = [this]() {
+    Diags.report(Tok.getLocation(), diag::err_unexpected_token, Tok.getText());
+    skipUntil(tok::r_paren);
+    return nullptr;
+  };
+
+  if (Tok.is(TokenKind::kw_type_int)) {
+    auto ret = new PrimNullaryTypeInt(nullptr);
+    advance();
+    return ret;
+  }
+
+  if (Tok.is(TokenKind::kw_type_bool)) {
+    auto ret = new PrimNullaryTypeBool(nullptr);
+    advance();
+    return ret;
+  }
+
+  if (Tok.is(TokenKind::kw_type_void)) {
+    auto ret = new PrimNullaryTypeVoid(nullptr);
+    advance();
+    return ret;
+  }
+
+  if (!consume(TokenKind::l_paren))
+    return ErrorHandler();
+  
+  if (Tok.is(TokenKind::kw_type_vec)) {
+    advance();
+    std::vector<AST*> types;
+    while (Tok.getKind() != TokenKind::r_paren) {
+      types.push_back(parseType());
+    }
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
+    return new PrimUnaryTypeVec(types);
+  }
+
+  // Assume it's TypeFunc at this point.
+  std::vector<AST*> paramtypes;
+  while (Tok.getKind() != TokenKind::arrow) {
+    paramtypes.push_back(parseType());
+  }
+  if (!consume(TokenKind::arrow))
+    return ErrorHandler();
+  auto rettype = parseType();
+  if (!consume(TokenKind::r_paren))
+    return ErrorHandler();
+
+  return new PrimBinaryTypeFunc(paramtypes, rettype);
 }
 
 AST *Parser::parseExpr() {
@@ -35,7 +142,7 @@ AST *Parser::parseExpr() {
     return ret;
   }
 
-  if (Tok.is(TokenKind::kw_type_void)) {
+  if (Tok.is(TokenKind::void_literal)) {
     auto ret = new LiteralVoid();
     advance();
     return ret;

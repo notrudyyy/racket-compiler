@@ -45,10 +45,16 @@ class Parser {
   }
 
   AST *parseExpr();
+  std::pair<StringRef, AST*> parseDefs();
+  AST *Parser::parseType();
 
 public:
   Parser(Lexer &Lex, DiagnosticsEngine &Diags) : Lex(Lex), Diags(Diags) {
     advance();
+  }
+
+  Token peek() {
+    return Lex.peek();
   }
 
   AST *parse();

@@ -34,10 +34,11 @@ public:
 
   void next(Token &Tok);
 
-  // Might be useful
-  Token peek(unsigned N = 0);
+  // Might be useful. - Why, indeed, my dear friend!
+  Token peek();
 
 private:
+  bool isPeeking = false;
   void formToken(Token &Result, const char *TokEnd, TokenKind Kind);
 
   SMLoc getLoc() { return SMLoc::getFromPointer(BufferPtr); }

@@ -13,6 +13,7 @@ TOK(eof)
 TOK(integer_literal)
 TOK(var)
 TOK(boolean_literal)
+TOK(void_literal)
 
 PUNCTUATOR(l_paren, "(")
 PUNCTUATOR(r_paren, ")")
@@ -29,6 +30,8 @@ PUNCTUATOR(cmp_gte, ">=")
 PUNCTUATOR(log_and, "and")
 PUNCTUATOR(log_or, "or")
 PUNCTUATOR(log_not, "not")
+PUNCTUATOR(arrow, "->")
+PUNCTUATOR(colon, ":")
 
 // Keywords with feature flags
 KEYWORD(let, KEYALL)
@@ -36,11 +39,15 @@ KEYWORD(cond_if, KEYALL)
 KEYWORD(set, KEYALL)
 KEYWORD(begin, KEYALL)
 KEYWORD(loop_while, KEYALL)
-KEYWORD(type_void, KEYALL)
 KEYWORD(vec_init, KEYALL)
 KEYWORD(vec_len, KEYALL)
 KEYWORD(vec_ref, KEYALL)
 KEYWORD(vec_set, KEYALL)
+KEYWORD(type_int, KEYALL)
+KEYWORD(type_bool, KEYALL)
+KEYWORD(type_void, KEYALL)
+KEYWORD(type_vec, KEYALL)
+KEYWORD(define, KEYALL)
 
 #undef KEYWORD
 #undef PUNCTUATOR

@@ -21,6 +21,14 @@ LLVM_READNONE inline static bool isAlphanumeric_(char c) {
 }
 } // namespace charinfo
 
+Token Lexer::peek() {
+  Token hi;
+  isPeeking = true;
+  next(hi);
+  isPeeking = false;
+  return hi;
+}
+
 void Lexer::next(Token &token) {
   while (*BufferPtr && charinfo::isWhitespace(*BufferPtr))
     ++BufferPtr;
@@ -78,7 +86,7 @@ void Lexer::next(Token &token) {
       return;
     }
     if (Text == "void") {
-      formToken(token, End, TokenKind::kw_type_void);
+      formToken(token, End, TokenKind::void_literal);
       return;
     }
     if (Text == "set") {
@@ -117,6 +125,26 @@ void Lexer::next(Token &token) {
       formToken(token, End, TokenKind::kw_vec_init);
       return;
     }
+    if (Text == "Integer") {
+      formToken(token, End, TokenKind::kw_type_int);
+      return;
+    }
+    if (Text == "Bool") {
+      formToken(token, End, TokenKind::kw_type_bool);
+      return;
+    }
+    if (Text == "Void") {
+      formToken(token, End, TokenKind::kw_type_void);
+      return;
+    }
+    if (Text == "Vector") {
+      formToken(token, End, TokenKind::kw_type_vec);
+      return;
+    }
+    if (Text == "define") {
+      formToken(token, End, TokenKind::kw_define);
+      return;
+    }
     formToken(token, End, TokenKind::var);
     return;
   }
@@ -152,6 +180,16 @@ void Lexer::next(Token &token) {
     return;
   }
 
+  if (*BufferPtr == '-') {
+    const char *End = BufferPtr + 1;
+    if (*End == '>') {
+      formToken(token, ++End, TokenKind::arrow);
+      return;
+    }
+    formToken(token, End, TokenKind::minus);
+    return;
+  }
+
   switch (*BufferPtr) {
 #define CASE(ch, tok)                                                          \
   case ch:                                                                     \
@@ -159,7 +197,7 @@ void Lexer::next(Token &token) {
     break;
 
     CASE('+', plus);
-    CASE('-', minus);
+    CASE(':', colon);
     CASE('(', l_paren);
     CASE(')', r_paren);
     CASE('[', l_sqparen);
@@ -177,5 +215,7 @@ void Lexer::next(Token &token) {
 void Lexer::formToken(Token &Tok, const char *TokEnd, TokenKind Kind) {
   Tok.Kind = Kind;
   Tok.Text = StringRef(BufferPtr, TokEnd - BufferPtr);
-  BufferPtr = TokEnd;
+  if (!isPeeking) {
+    BufferPtr = TokEnd;
+  }
 }
