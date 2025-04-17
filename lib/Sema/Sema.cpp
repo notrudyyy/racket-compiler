@@ -137,7 +137,6 @@ public:
 
   virtual NodeType *visit(Program &node) { 
     for (auto it : node.Funcs) {
-      auto funcname = it.first;
       visitNode(it.second);
     }
     auto nt = visitNode(node.getExpr());
