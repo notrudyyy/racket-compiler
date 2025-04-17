@@ -74,8 +74,6 @@ AST *Parser::parseExpr() {
     advance();
     
     auto name = parseExpr();
-    advance();
-
     auto data = parseExpr();
 
     if (!consume(TokenKind::r_paren))
@@ -282,7 +280,7 @@ AST *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
     
-      return new PrimUnaryLogNot(a);
+    return new PrimUnaryLogNot(a);
   }
 
   if (Tok.is(TokenKind::read)) {
@@ -291,7 +289,7 @@ AST *Parser::parseExpr() {
     if (!consume(TokenKind::r_paren))
       return ErrorHandler();
 
-      return new PrimNullaryRead();
+    return new PrimNullaryRead(nullptr);
   }
 
   if (Tok.is(TokenKind::minus)) {

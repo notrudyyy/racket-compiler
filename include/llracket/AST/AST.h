@@ -37,12 +37,49 @@ public:
   }
 };
 
+enum class ASTKind {
+  Program,
+  // Literals
+  LiteralInt,
+  LiteralBool,
+  LiteralVoid,
+  LiteralVector,
+  // Nullary Prims
+  PrimNullaryRead,
+  // Unary Prims
+  PrimUnaryMinus,
+  PrimUnaryLogNot,
+  PrimUnaryVecLen,
+  PrimUnaryVarRef,
+  // Binary Prims
+  PrimBinaryVarDef,
+  PrimBinaryLet,
+  PrimBinarySet,
+  PrimBinaryPlus,
+  PrimBinaryCmpLT,
+  PrimBinaryCmpGT,
+  PrimBinaryBegin,
+  PrimBinaryEqual,
+  PrimBinaryLogOr,
+  PrimBinaryMinus,
+  PrimBinaryWhile,
+  PrimBinaryCmpLTE,
+  PrimBinaryCmpGTE,
+  PrimBinaryLogAnd,
+  PrimBinaryVecRef,
+  // Ternary Prims
+  PrimTernaryVecSet,
+  PrimTernaryIf
+};
+
 class AST {
 public:
-  NodeType *typeInfo;
   std::string name;
+  NodeType *typeInfo;
   AST(const std::string &name) : name(name), typeInfo(nullptr) {}
   virtual ~AST() {}
+
+  virtual ASTKind getKind() const = 0;
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
@@ -61,6 +98,34 @@ struct LiteralTraits;
 template <typename Tag>
 struct PrimTraits;
 
+#define LITERAL_TAG_TO_ASTKIND(TAG) \
+    template <> struct TagToASTKind<LiteralTag##TAG> { \
+        static constexpr ASTKind value = ASTKind::Literal##TAG; \
+    };
+
+#define Nullary_PRIM_TAG_TO_ASTKIND(TAG) \
+    template <> struct TagToASTKind<PrimNullaryOpTag##TAG> { \
+        static constexpr ASTKind value = ASTKind::PrimNullary##TAG; \
+    };
+
+#define Unary_PRIM_TAG_TO_ASTKIND(TAG) \
+    template <> struct TagToASTKind<PrimUnaryOpTag##TAG> { \
+        static constexpr ASTKind value = ASTKind::PrimUnary##TAG; \
+    };
+
+#define Binary_PRIM_TAG_TO_ASTKIND(TAG) \
+    template <> struct TagToASTKind<PrimBinaryOpTag##TAG> { \
+        static constexpr ASTKind value = ASTKind::PrimBinary##TAG; \
+    };
+
+#define Ternary_PRIM_TAG_TO_ASTKIND(TAG) \
+    template <> struct TagToASTKind<PrimTernaryOpTag##TAG> { \
+        static constexpr ASTKind value = ASTKind::PrimTernary##TAG; \
+    };
+
+template <typename Tag>
+struct TagToASTKind;
+
 template <typename Tuple1, typename Tuple2> struct is_same_tuple : std::false_type {};
 
 template <typename... T1s, typename... T2s>
@@ -72,14 +137,16 @@ struct is_same_tuple<std::tuple<T1s...>, std::tuple<T2s...>>
     struct LiteralTag##TAG : StringTag<LiteralName##TAG> {};                                                \
     template <>                                                                                             \
     struct LiteralTraits<LiteralTag##TAG> { using OperandType = TYPE; };                                    \
-    using Literal##TAG = Literal<LiteralTag##TAG, LiteralTraits<LiteralTag##TAG>::OperandType>;
+    using Literal##TAG = Literal<LiteralTag##TAG, LiteralTraits<LiteralTag##TAG>::OperandType>;             \
+    LITERAL_TAG_TO_ASTKIND(TAG)
 
 #define DEFINE_PRIM_TRAITS(ARITY, TAG, ...)                                                                 \
     inline constexpr char Prim##ARITY##OpName##TAG[] = "Prim" #TAG;                                         \
     struct Prim##ARITY##OpTag##TAG : StringTag<Prim##ARITY##OpName##TAG> {};                                \
     template <>                                                                                             \
     struct PrimTraits<Prim##ARITY##OpTag##TAG> { using OperandTypes = std::tuple<__VA_ARGS__>; };           \
-    using Prim##ARITY##TAG = Prim<Prim##ARITY##OpTag##TAG, __VA_ARGS__>;
+    using Prim##ARITY##TAG = Prim<Prim##ARITY##OpTag##TAG, __VA_ARGS__>;                                    \
+    ARITY##_PRIM_TAG_TO_ASTKIND(TAG)
 
 /*
 The Void literal is defined as an overloaded instance of Literal due to the inherent
@@ -91,7 +158,7 @@ DEFINE_LITERAL_TRAITS(Bool, bool)
 DEFINE_LITERAL_TRAITS(Void, void)
 DEFINE_LITERAL_TRAITS(Vector, std::vector<AST*>)
 
-DEFINE_PRIM_TRAITS(Nullary, Read)
+DEFINE_PRIM_TRAITS(Nullary, Read, void*)
 
 DEFINE_PRIM_TRAITS(Unary, Minus, AST*)
 DEFINE_PRIM_TRAITS(Unary, LogNot, AST*)
@@ -125,14 +192,9 @@ private:
   using TypeOpFunction = bool (*)(NodeType*, NodeType*);
 
   /* These functions get swapped when the type changes. */
-  TypeOpFunction swapabbleMatch = +[](NodeType *a, NodeType *b){
-    assert(false && "This shouldn't have been reached.");
-    return false;
-  };
-  TypeOpFunction swapabbleEnsure = +[](NodeType *a, NodeType *b){
-    assert(false && "This shouldn't have been reached.");
-    return false;
-  };
+  TypeOpFunction swapabbleMatch;
+  TypeOpFunction swapabbleEnsure;
+
 public:
   /* Allowed Type Flags */
   enum TypeFlags { 
@@ -167,12 +229,10 @@ public:
   bool match(NodeType *nt) { return this->swapabbleMatch(this, nt); };
   bool ensure(NodeType *nt) { return this->swapabbleEnsure(this, nt); };
 private:
-  void setType(TypeFlags Type);
-  
   /* The type of the node. */
   TypeFlags type;
 
-  static inline bool OpMatchDefault(NodeType *a, NodeType *b) {
+  static bool OpMatchDefault(NodeType *a, NodeType *b) {
     return a->type & b->type;
   }
 
@@ -187,44 +247,14 @@ private:
   /* Contains child node types. Only needed for TypeVec. */
   std::vector<NodeType*> childTypes;
 
+  static bool OpMatchVec(NodeType *a, NodeType *b);
+
   /* Lookup table to swap class methods when type changes. */
-  static constexpr TypeOpFunction funcTable[TypeFlagsSize][TypeOpSize] = {
-    /* TypeUndefined */ {
-      /* OpMatch */ +[](NodeType *a, NodeType *b){ return false; },
-      /* OpEnsure */ +[](NodeType *a, NodeType *b){ return false; },
-    },
-    /* TypeBool */ {
-      /* OpMatch */ OpMatchDefault,
-      /* OpEnsure */ OpEnsureDefault,
-    },
-    /* TypeInt */ {
-      /* OpMatch */ OpMatchDefault,
-      /* OpEnsure */ OpEnsureDefault,
-    },
-    /* TypeVoid */ {
-      /* OpMatch */ OpMatchDefault,
-      /* OpEnsure */ OpEnsureDefault,
-    },
-    /* TypeVec */ {
-      /* OpMatch */ +[](NodeType *a, NodeType *b){
-        if (!OpMatchDefault(a, b) || (a->childTypes.size() != b->childTypes.size())) {
-          return false;
-        }
-        for (std::size_t i = 0; i < a->childTypes.size(); i++) {
-          // All vector children are ensured so match is sufficient.
-          if (a->childTypes[i]->match(b->childTypes[i])) {
-            return false;
-          }
-        }
-        return true;
-      },
-      /* OpEnsure */ OpEnsureDefault,
-    },
-  };
+  static TypeOpFunction funcTable[TypeFlagsSize][TypeOpSize];
 
   void setType(TypeFlags Type) {
+    type = Type;
     if (isAmbiguous(Type)) {
-      assert((Type == (TypeInt & TypeBool)) && "The only possible ambiguous type is int/bool!");
       swapabbleMatch = OpMatchDefault;
       swapabbleEnsure = OpEnsureDefault;
       return;
@@ -234,12 +264,15 @@ private:
     swapabbleEnsure = funcTable[flagIndex][OpEnsure];
   }
 public:
-  NodeType(TypeFlags Type) {
+  NodeType(TypeFlags Type) : swapabbleMatch(nullptr), swapabbleEnsure(nullptr) {
     setType(Type);
   }
 
-  NodeType(NodeType *nt) {
+  NodeType(NodeType *nt) : swapabbleMatch(nullptr), swapabbleEnsure(nullptr) {
     setType(nt->type);
+    if (type == TypeVec) {
+      childTypes = nt->childTypes;
+    }
   }
 
   bool isType(TypeFlags Type) {
@@ -247,22 +280,22 @@ public:
   }
 
   void setNumVecChildren(std::size_t numChildren) {
-    assert((type == TypeVoid) && "Only vector types can store children types!");
+    assert((type == TypeVec) && "Only vector types can store children types!");
     childTypes.resize(numChildren);
   }
 
   std::size_t getNumVecChildren() {
-    assert((type == TypeVoid) && "Only vector types can store children types!");
+    assert((type == TypeVec) && "Only vector types can store children types!");
     return childTypes.size();
   }
 
   void setVecChildType(std::size_t Index, NodeType *childType) {
-    assert((type == TypeVoid) && "Only vector types can store children types!");
+    assert((type == TypeVec) && "Only vector types can store children types!");
     childTypes[Index] = childType;
   }
 
   NodeType *getVecChildType(std::size_t Index) {
-    assert((type == TypeVoid) && "Only vector types can store children types!");
+    assert((type == TypeVec) && "Only vector types can store children types!");
     return childTypes[Index];
   }
 
@@ -281,6 +314,41 @@ public:
   }
 };
 
+inline bool NodeType::OpMatchVec(NodeType *a, NodeType *b) {
+  if (!OpMatchDefault(a, b) || (a->childTypes.size() != b->childTypes.size())) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a->childTypes.size(); i++) {
+    if (!a->childTypes[i]->ensure(b->childTypes[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline NodeType::TypeOpFunction NodeType::funcTable[TypeFlagsSize][TypeOpSize] = {
+  /* TypeUndefined */ {
+    /* OpMatch */ +[](NodeType *a, NodeType *b){ return false; },
+    /* OpEnsure */ +[](NodeType *a, NodeType *b){ return false; },
+  },
+  /* TypeBool */ {
+    /* OpMatch */ OpMatchDefault,
+    /* OpEnsure */ OpEnsureDefault,
+  },
+  /* TypeInt */ {
+    /* OpMatch */ OpMatchDefault,
+    /* OpEnsure */ OpEnsureDefault,
+  },
+  /* TypeVoid */ {
+    /* OpMatch */ OpMatchDefault,
+    /* OpEnsure */ OpEnsureDefault,
+  },
+  /* TypeVec */ {
+    /* OpMatch */ OpMatchVec,
+    /* OpEnsure */ OpEnsureDefault,
+  },
+};
+
 
 class Program : public AST {
   AST *E;
@@ -290,35 +358,53 @@ public:
   Program(AST *E) : Program(E, ProgramInfo()) {};
   Program(AST *E, ProgramInfo Info) : AST("Program"), E(E), Info(Info) {};
 
+  ASTKind getKind() const override { return ASTKind::Program; }
+  static bool classof(const AST *A) {
+    return A->getKind() == ASTKind::Program;
+  }
+
   AST *getExpr() const { return E; };
   ProgramInfo getInfo() const { return Info; };
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
+    if constexpr (std::is_same_v<decltype(v.visit(*this)), NodeType*>) {
+      NodeType *nt = v.visit(*this);
+      this->typeInfo = nt;
+      return nt;
+    } else {
+      return v.visit(*this);
+    }
   }
 };
 
 template <typename Tag, typename T>
 class Literal : public AST {
   using ExpectedType = typename LiteralTraits<Tag>::OperandType;
-  using PassedType = std::tuple<T>;
-  static_assert(is_same_tuple<ExpectedType, PassedType>::value, "Literal<T> is only allowed for int and bool");
+  static_assert(std::is_same_v<ExpectedType, T>, "Literal<T> is instantiated with incorrect type");
 
 private:
   T Value;
   
 public:
   Literal(T value) : AST(Tag::value), Value(value) {}
+  
+  ASTKind getKind() const override { return TagToASTKind<Tag>::value; }
+  static bool classof(const AST *A) {
+    return A->getKind() == TagToASTKind<Tag>::value;
+  }
+  
   T getValue() const { return Value; }
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
+    if constexpr (std::is_same_v<decltype(v.visit(*this)), NodeType*>) {
+      NodeType *nt = v.visit(*this);
+      this->typeInfo = nt;
+      return nt;
+    } else {
+      return v.visit(*this);
+    }
   }
 };
 
@@ -327,13 +413,23 @@ class Literal<Tag, void> : public AST {
 private:
 public:
   Literal() : AST("VoidLiteral") {}
+  
+  ASTKind getKind() const override { return TagToASTKind<Tag>::value; }
+  static bool classof(const AST *A) {
+    return A->getKind() == TagToASTKind<Tag>::value;
+  }
+  
   void getValue() const { assert(false && "getValue() should not be called on Literal<void>"); }
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
+    if constexpr (std::is_same_v<decltype(v.visit(*this)), NodeType*>) {
+      NodeType *nt = v.visit(*this);
+      this->typeInfo = nt;
+      return nt;
+    } else {
+      return v.visit(*this);
+    }
   }
 };
 
@@ -347,6 +443,12 @@ private:
   std::tuple<Types...> params;
 public:
   Prim(Types... args) : AST(Tag::value), params(std::make_tuple(args...)) {}
+  
+  ASTKind getKind() const override { return TagToASTKind<Tag>::value; }
+  static bool classof(const AST *A) {
+    return A->getKind() == TagToASTKind<Tag>::value;
+  }
+  
   template <std::size_t N>
   auto getParam() const {
     return std::get<N>(params);
@@ -354,9 +456,13 @@ public:
 
   template<typename Visitor>
   auto accept(Visitor &v) -> decltype(v.visit(*this)) {
-    NodeType *nt = v.visit(*this);
-    this->typeInfo = nt;
-    return nt;
+    if constexpr (std::is_same_v<decltype(v.visit(*this)), NodeType*>) {
+      NodeType *nt = v.visit(*this);
+      this->typeInfo = nt;
+      return nt;
+    } else {
+      return v.visit(*this);
+    }
   }
 };
 

@@ -21,25 +21,9 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
     }
     return nullptr;
   }
-  
-  NodeType* defaultTypes[TypeFlagsSize+1] = {
-    new NodeType(TypeUndefined),
-    new NodeType(TypeBool),
-    new NodeType(TypeInt),
-    new NodeType(TypeVoid),
-    new NodeType(TypeVec),
-    new NodeType(TypeBool | TypeInt),
-  };
-
-  NodeType* getDefault(NodeType::TypeFlags flags) {
-    if (flags == (TypeBool | TypeInt)) {
-      return defaultTypes[TypeFlagsSize];
-    }
-    size_t flagIndex = __builtin_ctz(static_cast<std::uint64_t>(flags));
-    return defaultTypes[flagIndex];
-  }
 
 public:
+  virtual ~ProgramCheck() {}
   enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, EnumErrorCount };
   std::string errorString[EnumErrorCount] = {
     "ErrorNone",
@@ -82,6 +66,7 @@ public:
     if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { S = n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { S = n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinarySet>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpLT>(node)) { S = n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpGT>(node)) { S = n->accept(*this); }
@@ -117,7 +102,7 @@ public:
   }
 
   void ensureOrRaise(NodeType *S, NodeType::TypeFlags t) {
-    if (!S->ensure(getDefault(t))) {
+    if (!S->ensure(new NodeType(t))) {
       raiseError(ErrorTypeMismatch);
     }
   }
@@ -134,10 +119,17 @@ public:
     }
   }
 
-  virtual NodeType *visit(Program &node) { return visitNode(node.getExpr()); }
+  virtual NodeType *visit(Program &node) { 
+    auto nt = visitNode(node.getExpr());
+    ifAmbigRaise(nt);
+    if (nt->match(new NodeType(TypeUndefined))) {
+      raiseError(ErrorTypeMismatch);
+    }
+    return nt;
+  }
 
-  virtual NodeType *visit(LiteralInt &node) { return new NodeType(TypeBool); }
-  virtual NodeType *visit(LiteralBool &node) { return new NodeType(TypeInt); }
+  virtual NodeType *visit(LiteralInt &node) { return new NodeType(TypeInt); }
+  virtual NodeType *visit(LiteralBool &node) { return new NodeType(TypeBool); }
   virtual NodeType *visit(LiteralVoid &node) { return new NodeType(TypeVoid); }
   virtual NodeType *visit(LiteralVector &node) {
     NodeType* nt = new NodeType(TypeVec);
@@ -146,21 +138,40 @@ public:
     
     for (std::size_t i = 0; i < children.size(); i++) {
       nt->setVecChildType(i, visitNode(children[i]));
-      ensureOrRaise(nt->getVecChildType(i), ~TypeVoid);
+      if (nt->getVecChildType(i)->isType(TypeVoid)) {
+        raiseError(ErrorTypeMismatch);
+      }
     }
 
     return nt;
   }
 
-  virtual NodeType *visit(PrimNullaryRead) { return new NodeType(TypeInt | TypeBool); }
+  virtual NodeType *visit(PrimNullaryRead) {
+    if (callstack.size() >= 3) {
+      callstack.pop_back();
+      if (callstack.back() == "PrimVarDef") {
+        callstack.pop_back();
+        if (callstack.back() == "PrimLet") {
+          callstack.push_back("PrimVarDef");
+          callstack.push_back("PrimNullaryRead");
+          return new NodeType(TypeInt);
+        }
+        callstack.push_back("PrimVarDef");
+      }
+      else {
+        callstack.push_back("PrimNullaryRead");
+      }
+    } 
+    return new NodeType(TypeInt | TypeBool);
+  }
 
   virtual NodeType *visit(PrimUnaryMinus &node) {
     ensureOrRaise(visitNode(node.getParam<0>()), TypeInt);
     return new NodeType(TypeInt);
   }
   virtual NodeType *visit(PrimUnaryLogNot &node) {
-    ensureOrRaise(visitNode(node.getParam<0>()), TypeInt);
-    return new NodeType(TypeInt);
+    ensureOrRaise(visitNode(node.getParam<0>()), TypeBool);
+    return new NodeType(TypeBool);
   }
   virtual NodeType *visit(PrimUnaryVarRef &node) {
     auto name = node.getParam<0>();
@@ -182,10 +193,10 @@ public:
     auto data = visitNode(node.getParam<1>());
     ifAmbigRaise(data);
     Context.emplace_back(name, data);
-    return new NodeType(TypeBool);
+    return new NodeType(data);
   }
   virtual NodeType *visit(PrimBinaryLet &node) {
-    auto var = visitNode(node.getParam<0>());
+    visitNode(node.getParam<0>());
     auto body = visitNode(node.getParam<1>());
     Context.pop_back();
     return body;
@@ -254,16 +265,16 @@ public:
   }
   virtual NodeType *visit(PrimBinaryCmpLTE &node) {
     auto a = visitNode(node.getParam<0>());
-    ensureOrRaise(a, TypeBool);
+    ensureOrRaise(a, TypeInt);
     auto b = visitNode(node.getParam<1>());
-    ensureOrRaise(b, TypeBool);
+    ensureOrRaise(b, TypeInt);
     return new NodeType(TypeBool);
   }
   virtual NodeType *visit(PrimBinaryCmpGTE &node) {
     auto a = visitNode(node.getParam<0>());
-    ensureOrRaise(a, TypeBool);
+    ensureOrRaise(a, TypeInt);
     auto b = visitNode(node.getParam<1>());
-    ensureOrRaise(b, TypeBool);
+    ensureOrRaise(b, TypeInt);
     return new NodeType(TypeBool);
   }
   virtual NodeType *visit(PrimBinaryLogAnd &node) {
@@ -277,7 +288,7 @@ public:
     auto vec = visitNode(node.getParam<0>());
     isOrRaise(vec, TypeVec);
     auto idx = node.getParam<1>()->getValue();
-    if ((idx < 0) || (idx >= vec->getNumVecChildren())) {
+    if ((idx < 0) || (static_cast<std::size_t>(idx) >= vec->getNumVecChildren())) {
       raiseError(ErrorIndexOutOfBounds);
     }
     return new NodeType(vec->getVecChildType(idx));
@@ -287,7 +298,7 @@ public:
     auto vec = visitNode(node.getParam<0>());
     isOrRaise(vec, TypeVec);
     auto idx = node.getParam<1>()->getValue();
-    if ((idx < 0) || (idx >= vec->getNumVecChildren())) {
+    if ((idx < 0) || (static_cast<std::size_t>(idx) >= vec->getNumVecChildren())) {
       raiseError(ErrorIndexOutOfBounds);
     }
     auto data = visitNode(node.getParam<2>());

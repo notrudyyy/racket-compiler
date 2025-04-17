@@ -27,6 +27,7 @@ class ToIRVisitor : public ASTVisitorCRTP<ToIRVisitor, void> {
   std::uint64_t numvec = 0;
 
 public:
+  virtual ~ToIRVisitor() {}
   using enum NodeType::TypeFlags;
 
   ToIRVisitor(Module *M) : M(M), Builder(M->getContext()) {
@@ -54,6 +55,7 @@ public:
     if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinarySet>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpLT>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpGT>(node)) { n->accept(*this); }
@@ -120,7 +122,6 @@ public:
   }
   virtual void visit(PrimUnaryVecLen &node) {
     visitNode(node.getParam<0>());
-    Value *arrptr = V;
     V = ConstantInt::get(Int32Ty, llvm::cast<ArrayType>(llvm::cast<AllocaInst>(V)->getAllocatedType())->getNumElements());
   }
 
@@ -178,7 +179,6 @@ public:
     auto exprs = node.getParam<0>();
     auto lastexpr = node.getParam<1>();
 
-    uint count = 0;
     for (auto expr : exprs) {
       visitNode(expr);
     }
