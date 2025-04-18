@@ -147,6 +147,7 @@ public:
     for (auto func : node.Funcs) {
       initialFuncVisit(*llvm::dyn_cast<PrimTernaryFuncDef>(func.second));
     }
+    numfunc = 0;
     for (auto func : node.Funcs) {
       visitNode(func.second);
     }
@@ -348,7 +349,7 @@ public:
     }
     FunctionType* functype = static_cast<FunctionType*>(nodeTypeToLLVMType(node.getParam<0>()->typeInfo, true));
     visitNode(node.getParam<0>());
-    Builder.CreateCall(functype, V, paramVals);
+    V = Builder.CreateCall(functype, V, paramVals);
   }
 
   virtual void visit(PrimTernaryVecSet &node) {
@@ -407,7 +408,7 @@ public:
     auto funcname = node.getParam<1>()->getParam<0>();
     auto functypeinfo = node.typeInfo;
     FunctionType *FuncTy = static_cast<FunctionType*>(nodeTypeToLLVMType(functypeinfo, true));
-    Function *FnPtr = Function::Create(FuncTy, GlobalValue::ExternalLinkage, "func"+std::to_string(numfunc), M);
+    Function *FnPtr = Function::Create(FuncTy, GlobalValue::ExternalLinkage, "func"+std::to_string(numfunc++), M);
     funcMap[funcname] = {FnPtr, FuncTy};
   }
   virtual void visit(PrimTernaryFuncDef &node) {
@@ -415,16 +416,17 @@ public:
     auto funcinfo = funcMap[funcname];
     auto funcptr = static_cast<Function*>(funcinfo.first);
 
-    BasicBlock *BB = BasicBlock::Create(M->getContext(), "func"+std::to_string(numfunc)+"entry", funcptr);
+    BasicBlock *BB = BasicBlock::Create(M->getContext(), "func"+std::to_string(numfunc++)+"entry", funcptr);
     Builder.SetInsertPoint(BB);
     nameMap.push_back({});
     std::size_t count = 0;
-    for (auto funcarg = funcptr->arg_begin(); funcarg != funcptr->arg_end(); funcptr++) {
-      auto funcargname = node.getParam<0>()[count++]->getParam<0>();
-      nameMap.back().push_back({funcargname, funcarg, funcarg->getType()});
+    for (auto funcarg = funcptr->arg_begin(); funcarg != funcptr->arg_end(); funcarg++) {
+      V = funcarg;
+      visitNode(node.getParam<0>()[count++]);
     }
     visitNode(node.getParam<2>());
     nameMap.pop_back();
+    Builder.CreateRet(V);
   }
 
   virtual void visit(LiteralInt &node) {

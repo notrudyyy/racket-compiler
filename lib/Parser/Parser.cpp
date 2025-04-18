@@ -50,6 +50,8 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
 
   std::vector<PrimBinaryVarDef*> funcparams;
   while (Tok.getKind() != TokenKind::r_paren) {
+    if (!consume(TokenKind::l_sqparen))
+      ErrorHandler();
     if (!Tok.is(TokenKind::var))
       ErrorHandler();
     auto paramname = Tok.getText();
@@ -57,6 +59,8 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
     if (!consume(TokenKind::colon))
       ErrorHandler();
     auto paramtype = parseType();
+    if (!consume(TokenKind::r_sqparen))
+      ErrorHandler();
     funcparams.push_back(new PrimBinaryVarDef(paramname, paramtype));
   }
 
@@ -67,6 +71,9 @@ std::pair<StringRef, AST*> Parser::parseDefs() {
   
   auto functype = parseType();
   auto funcbody = parseExpr();
+
+  if (!consume(TokenKind::r_paren))
+    ErrorHandler();
 
   return {funcname, new PrimTernaryFuncDef(funcparams, new PrimBinaryVarDef(funcname, functype), funcbody)};
 }
@@ -424,6 +431,8 @@ AST *Parser::parseExpr() {
     while (Tok.getKind() != TokenKind::r_paren) {
       params.push_back(parseExpr());
     }
+    if (!consume(TokenKind::r_paren))
+      return ErrorHandler();
     return new PrimBinaryFuncRef(funcptr, params);
   }
 

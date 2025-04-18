@@ -140,6 +140,7 @@ public:
     for (auto it : node.Funcs) {
       auto funcnode = llvm::dyn_cast<PrimTernaryFuncDef>(it.second);
       NodeType* nt = initalFuncVisit(*funcnode);
+      funcnode->typeInfo = nt;
       funcContext.insert({it.first, nt});
     }
     for (auto it : node.Funcs) {
