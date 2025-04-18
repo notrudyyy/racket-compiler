@@ -192,7 +192,7 @@ DEFINE_PRIM_TRAITS(Binary, CmpGTE, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, LogAnd, AST*, AST*)
 DEFINE_PRIM_TRAITS(Binary, VecRef, AST*, LiteralInt*)
 DEFINE_PRIM_TRAITS(Binary, TypeFunc, std::vector<AST*>, AST*)
-DEFINE_PRIM_TRAITS(Binary, FuncRef, llvm::StringRef, std::vector<AST*>)
+DEFINE_PRIM_TRAITS(Binary, FuncRef, AST*, std::vector<AST*>)
 
 DEFINE_PRIM_TRAITS(Ternary, VecSet, AST*, LiteralInt*, AST*)
 DEFINE_PRIM_TRAITS(Ternary, If, AST*, AST*, AST*)

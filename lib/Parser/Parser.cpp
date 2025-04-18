@@ -419,12 +419,12 @@ AST *Parser::parseExpr() {
   }
 
   if (Tok.is(TokenKind::var)) {
-    auto funcname = Tok.getText();
+    auto funcptr = parseExpr();
     std::vector<AST*> params;
     while (Tok.getKind() != TokenKind::r_paren) {
       params.push_back(parseExpr());
     }
-    return new PrimBinaryFuncRef(funcname, params);
+    return new PrimBinaryFuncRef(funcptr, params);
   }
 
   return ErrorHandler();

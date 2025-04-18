@@ -11,10 +11,10 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
   
   std::deque<std::string> callstack;
   std::map<llvm::StringRef, NodeType*> funcContext;
-  std::vector<std::pair<StringRef, NodeType*>> varContext;
+  std::vector<std::vector<std::pair<StringRef, NodeType*>>> varContext;
 
   NodeType* searchVarContext(llvm::StringRef &name) {
-    for (auto it = varContext.rbegin(); it != varContext.rend(); it++) {
+    for (auto it = varContext.back().rbegin(); it != varContext.back().rend(); it++) {
       auto item = *it;
       if (item.first == name) {
         return item.second;
@@ -30,6 +30,7 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
   }
 
 public:
+  ProgramCheck() : varContext(1) {}
   virtual ~ProgramCheck() {}
   enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, ErrorUndefinedFunc, ErrorDisallowedVarName, EnumErrorCount };
   std::string errorString[EnumErrorCount] = {
@@ -135,7 +136,12 @@ public:
     }
   }
 
-  virtual NodeType *visit(Program &node) { 
+  virtual NodeType *visit(Program &node) {
+    for (auto it : node.Funcs) {
+      auto funcnode = llvm::dyn_cast<PrimTernaryFuncDef>(it.second);
+      NodeType* nt = initalFuncVisit(*funcnode);
+      funcContext.insert({it.first, nt});
+    }
     for (auto it : node.Funcs) {
       visitNode(it.second);
     }
@@ -205,7 +211,10 @@ public:
     auto name = node.getParam<0>();
     auto type = searchVarContext(name);
     if (type == nullptr) {
-      raiseError(ErrorUndefinedVar);
+      type = searchFuncContext(name);
+      if (type == nullptr) {
+        raiseError(ErrorUndefinedVar);
+      }
     }
     return new NodeType(type);
   }
@@ -348,8 +357,7 @@ public:
     return nt;
   }
   virtual NodeType *visit(PrimBinaryFuncRef &node) {
-    auto funcname = node.getParam<0>();
-    NodeType *functype = searchFuncContext(funcname);
+    NodeType *functype = visitNode(node.getParam<0>());
     if (functype == nullptr) {
       raiseError(ErrorUndefinedFunc);
     }
@@ -383,14 +391,14 @@ public:
     node.getParam<2>()->typeInfo = br1;
     return br1;
   }
-  virtual NodeType *visit(PrimTernaryFuncDef &node) {
+  virtual NodeType *initalFuncVisit(PrimTernaryFuncDef &node) {
     NodeType *nt = new NodeType(TypeFunc);
     auto params = node.getParam<0>();
     nt->setNumFuncParams(params.size());
     std::unordered_set<std::string> paramnames;
     for (std::size_t i = 0; i < params.size(); i++) {
       auto paramname = params[i]->getParam<0>();
-      if (searchFuncContext(paramname) || (paramnames.find(paramname.str()) != paramnames.end())) {
+      if (paramnames.find(paramname.str()) != paramnames.end()) {
         raiseError(ErrorDisallowedVarName);
       }
       paramnames.insert(paramname.str());
@@ -402,17 +410,27 @@ public:
     }
     paramnames.clear();
     auto rettype = visitNode(node.getParam<1>()->getParam<1>());
+    nt->setFuncRetType(rettype);
+    return nt;
+  }
+  virtual NodeType *visit(PrimTernaryFuncDef &node) {
+    auto params = node.getParam<0>();
     for (std::size_t i = 0; i < params.size(); i++) {
       auto paramname = params[i]->getParam<0>();
-      varContext.push_back({paramname, nt->getFuncParamType(i)});
+      if (searchFuncContext(paramname)) {
+        raiseError(ErrorDisallowedVarName);
+      }
+    }
+    auto rettype = node.typeInfo->getFuncRetType();
+    varContext.push_back({});
+    for (std::size_t i = 0; i < params.size(); i++) {
+      auto paramname = params[i]->getParam<0>();
+      varContext.back().push_back({paramname, node.typeInfo->getFuncParamType(i)});
     }
     auto body = visitNode(node.getParam<2>());
     ensureOrRaise(rettype, body);
-    for (std::size_t i = 0; i < params.size(); i++) {
-      varContext.pop_back();
-    }
-    funcContext.insert({node.getParam<1>()->getParam<0>(), nt});
-    return nt;
+    varContext.pop_back();
+    return node.typeInfo;
   }
 };
 } // namespace

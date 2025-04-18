@@ -20,11 +20,13 @@ class ToIRVisitor : public ASTVisitorCRTP<ToIRVisitor, void> {
   Constant *Int32Zero;
   Value *V;
   // StringMap<Value *> nameMap;
-  std::vector<std::tuple<StringRef, Value*, Type*>> nameMap;
+  std::map<StringRef, std::pair<Value*, FunctionType*>> funcMap;
+  std::vector<std::vector<std::tuple<StringRef, Value*, Type*>>> nameMap;
   std::uint64_t numif = 0;
   std::uint64_t numvar = 0;
   std::uint64_t numwhile = 0;
   std::uint64_t numvec = 0;
+  std::uint64_t numfunc = 0;
 
 public:
   virtual ~ToIRVisitor() {}
@@ -48,12 +50,17 @@ public:
     if (auto n = llvm::dyn_cast<LiteralVector>(node)) { n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimNullaryRead>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeInt>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeBool>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimNullaryTypeVoid>(node)) { n->accept(*this); }
 
     if (auto n = llvm::dyn_cast<PrimUnaryMinus>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryLogNot>(node)) { n->accept(*this); }
-    if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimUnaryVecLen>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryVarRef>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimUnaryTypeVec>(node)) { n->accept(*this); }
     
+    if (auto n = llvm::dyn_cast<PrimBinaryVarDef>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryLet>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinarySet>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryPlus>(node)) { n->accept(*this); }
@@ -67,22 +74,62 @@ public:
     if (auto n = llvm::dyn_cast<PrimBinaryCmpLTE>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryCmpGTE>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryLogAnd>(node)) { n->accept(*this); }
-    if (auto n = llvm::dyn_cast<PrimBinaryVarDef>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimBinaryVecRef>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryTypeFunc>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimBinaryFuncRef>(node)) { n->accept(*this); }
     
     if (auto n = llvm::dyn_cast<PrimTernaryVecSet>(node)) { n->accept(*this); }
     if (auto n = llvm::dyn_cast<PrimTernaryIf>(node)) { n->accept(*this); }
+    if (auto n = llvm::dyn_cast<PrimTernaryFuncDef>(node)) { n->accept(*this); }
+  }
+
+  void castToNodeType(NodeType *nt) {
+    if (nt->isType(TypeBool)) {
+      V = Builder.CreateIntCast(V, Int1Ty, false);
+    }
+    if (nt->isType(TypeVec) || nt->isType(TypeFunc)) {
+      V = Builder.CreateIntToPtr(V, PtrTy);
+    }
+    if (nt->isType(TypeInt)) {
+      V = Builder.CreateIntCast(V, Int32Ty, true);
+    }
+  }
+
+  FunctionType* getFuncType(NodeType *nt) {
+    auto funcrettype = nt->getFuncRetType();
+    std::vector<llvm::Type*> paramtypes;
+    for (std::size_t i = 0; i < nt->getNumFuncParams(); i++) {
+      auto paramtype = nt->getFuncParamType(i);
+      paramtypes.push_back(nodeTypeToLLVMType(paramtype));
+    }
+    llvm::Type* funcretty = nodeTypeToLLVMType(funcrettype);
+    return FunctionType::get(funcretty, paramtypes, false);
+  }
+
+  Type *nodeTypeToLLVMType(NodeType *nt, bool descriptive=false) {
+    Type *lltype;
+    if (nt->isType(TypeInt)) {
+      lltype = Int32Ty;
+    } else if (nt->isType(TypeBool)) {
+      lltype = Int1Ty;
+    } else if (nt->isType(TypeVec) || nt->isType(TypeFunc)) {
+      if (!descriptive) {
+        lltype = Int64Ty;
+      }
+      else if (nt->isType(TypeVec)) {
+        lltype = ArrayType::get(Int64Ty, nt->getNumVecChildren());
+      }
+      else {
+        lltype = getFuncType(nt);
+      }
+    }
+    return lltype;
   }
 
   void run(AST *Tree) {
-    FunctionType *MainFty = FunctionType::get(Int32Ty, {Int32Ty, PtrTy}, false);
-    Function *MainFn =
-        Function::Create(MainFty, GlobalValue::ExternalLinkage, "main", M);
-    BasicBlock *BB = BasicBlock::Create(M->getContext(), "entry", MainFn);
-    Builder.SetInsertPoint(BB);
     visitNode(Tree);
     if (!Tree->typeInfo->isType(TypeVoid)) {
-      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {V->getType()}, false);
+      FunctionType *WriteFnTy = FunctionType::get(VoidTy, {nodeTypeToLLVMType(Tree->typeInfo)}, false);
       Function *WriteFn = Function::Create(
           WriteFnTy, GlobalValue::ExternalLinkage, Tree->typeInfo->isType(TypeInt) ? "write_int" : "write_bool", M);
       Builder.CreateCall(WriteFnTy, WriteFn, {V});
@@ -90,7 +137,20 @@ public:
     Builder.CreateRet(Int32Zero);
   }
 
-  virtual void visit(Program &node) { visitNode(node.getExpr()); }
+  virtual void visit(Program &node) {
+    for (auto func : node.Funcs) {
+      initialFuncVisit(*llvm::dyn_cast<PrimTernaryFuncDef>(func.second));
+    }
+    for (auto func : node.Funcs) {
+      visitNode(func.second);
+    }
+    FunctionType *MainFty = FunctionType::get(Int32Ty, {Int32Ty, PtrTy}, false);
+    Function *MainFn =
+        Function::Create(MainFty, GlobalValue::ExternalLinkage, "main", M);
+    BasicBlock *BB = BasicBlock::Create(M->getContext(), "entry", MainFn);
+    Builder.SetInsertPoint(BB);
+    visitNode(node.getExpr());
+  }
 
   virtual void visit(PrimNullaryRead &node) {
     Function *ReadFn;
@@ -101,6 +161,9 @@ public:
     }
     V = Builder.CreateCall(ReadFn, {ConstantInt::get(Int32Ty, node.typeInfo->isType(TypeInt) ? 0 : 1, true)});
   }
+  virtual void visit(PrimNullaryTypeInt &node) {}
+  virtual void visit(PrimNullaryTypeBool &node) {}
+  virtual void visit(PrimNullaryTypeVoid &node) {}
 
   virtual void visit(PrimUnaryMinus &node) {
     visitNode(node.getParam<0>());
@@ -112,18 +175,26 @@ public:
   }
   virtual void visit(PrimUnaryVarRef &node) {
     auto name = node.getParam<0>();
-    for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
+    for (auto it = nameMap.back().rbegin(); it != nameMap.back().rend(); it++) {
       std::tuple<StringRef, Value*, Type*>& tup = *it;
       if (std::get<StringRef>(tup) == name) {
         V = Builder.CreateLoad(std::get<Type*>(tup), std::get<Value*>(tup));
         return;
       }
     }
+    for (auto it = funcMap.begin(); it != funcMap.end(); it++) {
+      auto funcinfo = *it;
+      if (funcinfo.first == name) {
+        V = funcinfo.second.first;
+        return;
+      }
+    }
   }
   virtual void visit(PrimUnaryVecLen &node) {
     visitNode(node.getParam<0>());
-    V = ConstantInt::get(Int32Ty, llvm::cast<ArrayType>(llvm::cast<AllocaInst>(V)->getAllocatedType())->getNumElements());
+    V = ConstantInt::get(Int32Ty, node.typeInfo->getNumVecChildren());
   }
+  virtual void visit(PrimUnaryTypeVec &node) {}
 
   virtual void visit(PrimBinaryVarDef &node) {
     auto name = node.getParam<0>();
@@ -131,7 +202,7 @@ public:
     
     visitNode(data);
     Value *varVal = V;
-    Type *varType = V->getType();      
+    Type *varType = nodeTypeToLLVMType(data->typeInfo);
     
     auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar++));
     Builder.CreateStore(varVal, ptr);
@@ -146,7 +217,7 @@ public:
     auto name = node.getParam<0>()->getParam<0>();
     visitNode(node.getParam<1>());
 
-    for (auto it = nameMap.rbegin(); it != nameMap.rend(); it++) {
+    for (auto it = nameMap.back().rbegin(); it != nameMap.back().rend(); it++) {
       std::tuple<StringRef, Value*, Type*>& tup = *it;
       if (std::get<StringRef>(tup) == name) {
         Builder.CreateStore(V, std::get<Value*>(tup));
@@ -253,16 +324,19 @@ public:
 
     V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
     V = Builder.CreateLoad(Int64Ty, V);
-    if (node.typeInfo->isType(TypeBool)) {
-      V = Builder.CreateIntCast(V, Int1Ty, false);
-    }
-    if (node.typeInfo->isType(TypeVec)) {
-      V = Builder.CreateIntToPtr(V, PtrTy);
-    }
-    if (node.typeInfo->isType(TypeInt)) {
-      V = Builder.CreateIntCast(V, Int32Ty, true);
-    }
+    castToNodeType(node.typeInfo);
     return;
+  }
+  virtual void visit(PrimBinaryTypeFunc &node) {}
+  virtual void visit(PrimBinaryFuncRef &node) {
+    std::vector<Value*> paramVals;
+    for (auto param : node.getParam<1>()) {
+      visitNode(param);
+      paramVals.push_back(V);
+    }
+    FunctionType* functype = static_cast<FunctionType*>(nodeTypeToLLVMType(node.getParam<0>()->typeInfo, true));
+    visitNode(node.getParam<0>());
+    Builder.CreateCall(functype, V, paramVals);
   }
 
   virtual void visit(PrimTernaryVecSet &node) {
@@ -273,16 +347,7 @@ public:
     std::size_t arrlen = node.getParam<0>()->typeInfo->getNumVecChildren();
 
     visitNode(node.getParam<2>());
-    
-    if (V->getType() == Int1Ty) {
-      V = Builder.CreateIntCast(V, Int64Ty, false);
-    }
-    if (V->getType() == PtrTy) {
-      V = Builder.CreatePtrToInt(V, Int64Ty);
-    }
-    if (V->getType() == Int32Ty) {
-      V = Builder.CreateIntCast(V, Int64Ty, true);
-    }
+    castToNodeType(node.getParam<2>()->typeInfo);
     Value *val = V;
     V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
     Builder.CreateStore(val, V);
@@ -328,6 +393,29 @@ public:
     
     return;
   }
+  virtual void initialFuncVisit(PrimTernaryFuncDef &node) {
+    auto funcname = node.getParam<1>()->getParam<0>();
+    auto functypeinfo = node.typeInfo;
+    FunctionType *FuncTy = static_cast<FunctionType*>(nodeTypeToLLVMType(functypeinfo, true));
+    Function *FnPtr = Function::Create(FuncTy, GlobalValue::ExternalLinkage, "func"+std::to_string(numfunc), M);
+    funcMap[funcname] = {FnPtr, FuncTy};
+  }
+  virtual void visit(PrimTernaryFuncDef &node) {
+    auto funcname = node.getParam<1>()->getParam<0>();
+    auto funcinfo = funcMap[funcname];
+    auto funcptr = static_cast<Function*>(funcinfo.first);
+
+    BasicBlock *BB = BasicBlock::Create(M->getContext(), "func"+std::to_string(numfunc)+"entry", funcptr);
+    Builder.SetInsertPoint(BB);
+    nameMap.push_back({});
+    std::size_t count = 0;
+    for (auto funcarg = funcptr->arg_begin(); funcarg != funcptr->arg_end(); funcptr++) {
+      auto funcargname = node.getParam<0>()[count++]->getParam<0>();
+      nameMap.back().push_back({funcargname, funcarg, funcarg->getType()});
+    }
+    visitNode(node.getParam<2>());
+    nameMap.pop_back();
+  }
 
   virtual void visit(LiteralInt &node) {
     V = ConstantInt::get(Int32Ty, node.getValue(), true);
@@ -344,15 +432,7 @@ public:
     std::size_t count = 0;
     for (auto expr : exprs) {
       visitNode(expr);
-      if (V->getType() == Int1Ty) {
-        V = Builder.CreateIntCast(V, Int64Ty, false);
-      }
-      if (V->getType() == PtrTy) {
-        V = Builder.CreatePtrToInt(V, Int64Ty);
-      }
-      if (V->getType() == Int32Ty) {
-        V = Builder.CreateIntCast(V, Int64Ty, true);
-      }
+      castToNodeType(expr->typeInfo);
       Builder.CreateStore(V, Builder.CreateGEP(arrType, arrPtr, {Int32Zero, ConstantInt::get(Int32Ty, count++)}));
     }
 
