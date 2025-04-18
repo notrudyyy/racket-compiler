@@ -39,6 +39,7 @@ public:
     Int1Ty = Type::getInt1Ty(M->getContext());
     PtrTy = PointerType::getUnqual(M->getContext());
     Int32Zero = ConstantInt::get(Int32Ty, 0, true);
+    nameMap.push_back({});
   }
 
   void visitNode(AST *node) {
@@ -93,6 +94,9 @@ public:
     if (nt->isType(TypeInt)) {
       V = Builder.CreateIntCast(V, Int32Ty, true);
     }
+    if (nt->isType(TypeVoid)) {
+      V = PoisonValue::get(Int32Ty);
+    }
   }
 
   FunctionType* getFuncType(NodeType *nt) {
@@ -112,9 +116,11 @@ public:
       lltype = Int32Ty;
     } else if (nt->isType(TypeBool)) {
       lltype = Int1Ty;
-    } else if (nt->isType(TypeVec) || nt->isType(TypeFunc)) {
+    } else if (nt->isType(TypeVoid)) {
+      lltype = VoidTy;
+    } else {
       if (!descriptive) {
-        lltype = Int64Ty;
+        lltype = PtrTy;
       }
       else if (nt->isType(TypeVec)) {
         lltype = ArrayType::get(Int64Ty, nt->getNumVecChildren());
@@ -128,7 +134,7 @@ public:
 
   void run(AST *Tree) {
     visitNode(Tree);
-    if (!Tree->typeInfo->isType(TypeVoid)) {
+    if (Tree->typeInfo->match(new NodeType(TypeInt | TypeBool))) {
       FunctionType *WriteFnTy = FunctionType::get(VoidTy, {nodeTypeToLLVMType(Tree->typeInfo)}, false);
       Function *WriteFn = Function::Create(
           WriteFnTy, GlobalValue::ExternalLinkage, Tree->typeInfo->isType(TypeInt) ? "write_int" : "write_bool", M);
@@ -203,15 +209,20 @@ public:
     visitNode(data);
     Value *varVal = V;
     Type *varType = nodeTypeToLLVMType(data->typeInfo);
+    if (varType == VoidTy) {
+      varVal = PoisonValue::get(Int32Ty);
+      varType = varVal->getType();
+    }
     
     auto ptr = Builder.CreateAlloca(varType, nullptr, "var"+std::to_string(numvar++));
     Builder.CreateStore(varVal, ptr);
-    nameMap.emplace_back(name, ptr, varType);
+    nameMap.back().emplace_back(name, ptr, varType);
+    V = PoisonValue::get(Int32Ty);
   }
   virtual void visit(PrimBinaryLet &node) {
     visitNode(node.getParam<0>());
     visitNode(node.getParam<1>());
-    nameMap.pop_back();
+    nameMap.back().pop_back();
   }
   virtual void visit(PrimBinarySet &node) {
     auto name = node.getParam<0>()->getParam<0>();
@@ -224,6 +235,7 @@ public:
         break;
       }
     }
+    V = PoisonValue::get(Int32Ty);
   }
   virtual void visit(PrimBinaryPlus &node) {
     visitNode(node.getParam<0>());
@@ -293,6 +305,7 @@ public:
     Builder.CreateBr(bbcond);
 
     Builder.SetInsertPoint(bbnew);
+    V = PoisonValue::get(Int32Ty);
   }
   virtual void visit(PrimBinaryCmpLTE &node) {
     visitNode(node.getParam<0>());
@@ -325,7 +338,6 @@ public:
     V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
     V = Builder.CreateLoad(Int64Ty, V);
     castToNodeType(node.typeInfo);
-    return;
   }
   virtual void visit(PrimBinaryTypeFunc &node) {}
   virtual void visit(PrimBinaryFuncRef &node) {
@@ -351,7 +363,7 @@ public:
     Value *val = V;
     V = Builder.CreateGEP(llvm::ArrayType::get(Int64Ty, arrlen), arrptr, {Int32Zero, ConstantInt::get(Int32Ty, index)});
     Builder.CreateStore(val, V);
-    return;
+    V = PoisonValue::get(Int32Ty);
   }
   virtual void visit(PrimTernaryIf &node) {
     visitNode(node.getParam<0>());
@@ -390,8 +402,6 @@ public:
     phi->addIncoming(E3, bbafterfalse);
 
     V = phi;
-    
-    return;
   }
   virtual void initialFuncVisit(PrimTernaryFuncDef &node) {
     auto funcname = node.getParam<1>()->getParam<0>();
@@ -419,11 +429,13 @@ public:
 
   virtual void visit(LiteralInt &node) {
     V = ConstantInt::get(Int32Ty, node.getValue(), true);
-  };
+  }
   virtual void visit(LiteralBool &node) {
     V = node.getValue() ? Builder.getTrue() : Builder.getFalse();
-  };
-  virtual void visit(LiteralVoid &node) {}
+  }
+  virtual void visit(LiteralVoid &node) {
+    V = PoisonValue::get(Int32Ty);
+  }
   virtual void visit(LiteralVector &node) {
     auto exprs = node.getValue();
     auto arrType = llvm::ArrayType::get(Int64Ty, exprs.size());

@@ -30,7 +30,7 @@ class ProgramCheck : public ASTVisitorCRTP<ProgramCheck> {
   }
 
 public:
-  ProgramCheck() : varContext(1) {}
+  ProgramCheck() { varContext.push_back({}); }
   virtual ~ProgramCheck() {}
   enum ErrorCode { ErrorNone, ErrorTypeMismatch, ErrorUndefinedVar, ErrorBranchTypeMismatch, ErrorAmbiguousType, ErrorUnexpectedASTNode, ErrorIndexOutOfBounds, ErrorUndefinedFunc, ErrorDisallowedVarName, EnumErrorCount };
   std::string errorString[EnumErrorCount] = {
@@ -240,13 +240,13 @@ public:
     }
     auto data = visitNode(node.getParam<1>());
     ifAmbigRaise(data);
-    varContext.emplace_back(name, data);
+    varContext.back().emplace_back(name, data);
     return new NodeType(data);
   }
   virtual NodeType *visit(PrimBinaryLet &node) {
     visitNode(node.getParam<0>());
     auto body = visitNode(node.getParam<1>());
-    varContext.pop_back();
+    varContext.back().pop_back();
     return body;
   }
   virtual NodeType *visit(PrimBinarySet &node) {
