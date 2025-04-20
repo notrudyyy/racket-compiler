@@ -129,7 +129,7 @@ void Lexer::next(Token &token) {
       formToken(token, End, TokenKind::kw_type_int);
       return;
     }
-    if (Text == "Bool") {
+    if (Text == "Boolean") {
       formToken(token, End, TokenKind::kw_type_bool);
       return;
     }

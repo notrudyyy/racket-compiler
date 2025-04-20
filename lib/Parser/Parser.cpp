@@ -272,6 +272,8 @@ AST *Parser::parseExpr() {
     advance();
 
     auto vec = parseExpr();
+    if (!expect(TokenKind::integer_literal))
+      return ErrorHandler();
     auto idx = parseExpr();
 
     if (!consume(TokenKind::r_paren))
@@ -284,6 +286,8 @@ AST *Parser::parseExpr() {
     advance();
 
     auto vec = parseExpr();
+    if (!expect(TokenKind::integer_literal))
+      return ErrorHandler();
     auto idx = parseExpr();
     auto data = parseExpr();
 
@@ -425,16 +429,13 @@ AST *Parser::parseExpr() {
     return new PrimBinaryMinus(a, b);
   }
 
-  if (Tok.is(TokenKind::var)) {
-    auto funcptr = parseExpr();
-    std::vector<AST*> params;
-    while (Tok.getKind() != TokenKind::r_paren) {
-      params.push_back(parseExpr());
-    }
-    if (!consume(TokenKind::r_paren))
-      return ErrorHandler();
-    return new PrimBinaryFuncRef(funcptr, params);
+  // Assume function call
+  auto funcptr = parseExpr();
+  std::vector<AST*> params;
+  while (Tok.getKind() != TokenKind::r_paren) {
+    params.push_back(parseExpr());
   }
-
-  return ErrorHandler();
+  if (!consume(TokenKind::r_paren))
+    return ErrorHandler();
+  return new PrimBinaryFuncRef(funcptr, params);
 }

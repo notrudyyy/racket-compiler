@@ -205,7 +205,7 @@ public:
   }
   virtual NodeType *visit(PrimUnaryVecLen &node) {
     auto vec = node.getParam<0>();
-    isOrRaise(visitNode(vec), TypeVoid);
+    isOrRaise(visitNode(vec), TypeVec);
     return new NodeType(TypeInt);
   }
   virtual NodeType *visit(PrimUnaryVarRef &node) {
